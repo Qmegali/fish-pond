@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d6ecd9">
+  <title>Fish Pond</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { color: #253f37; font-family: "Courier New", monospace; }
+    main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: manipulation; user-select: none; }
+    canvas { display: block; image-rendering: pixelated; }
+    #pond, #school { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .scores {
+      position: absolute;
+      z-index: 1;
+      inset-inline: 0;
+      top: max(6vh, env(safe-area-inset-top));
+      display: grid;
+      justify-items: center;
+      gap: .3rem;
+      text-align: center;
+      font: bold clamp(2.5rem, 6vw, 4.5rem)/1 "Courier New", monospace;
+      letter-spacing: -.055em;
+      pointer-events: none;
+    }
+    #count { pointer-events: auto; touch-action: manipulation; }
+    #gold-count, #rainbow-count, #cloud-count {
+      color: #785e09;
+      font-size: clamp(1.125rem, 2.5vw, 1.75rem);
+      letter-spacing: -.035em;
+    }
+    #rainbow-count { color: #000; }
+    #cloud-count {
+      color: #fbfdff;
+      font-weight: 400;
+      text-shadow: 0 1px 1px #627d8c, 0 0 2px #849ba5;
+    }
+    #rainbow-count .rainbow-label {
+      background: linear-gradient(90deg,#a73050,#9b4c18,#826400,#317539,#126d80,#4b50a4,#873f96);
+      background-clip: text; color: transparent;
+    }
+    .fish { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: var(--sprite); height: var(--sprite); background: transparent; padding: 0; border: 0; pointer-events: none; -webkit-tap-highlight-color: transparent; }
+    .fish:focus-visible { outline: 3px dashed #304d44; }
+    .fish.golden img { filter: grayscale(1) sepia(1) saturate(4.5) brightness(1.12); }
+    .fish.golden::before, .fish.golden::after {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      width: 18%;
+      aspect-ratio: 1;
+      background: radial-gradient(circle, #fff6b0 18%, #e6ac20 52%, #ac7315 80%);
+      clip-path: polygon(40% 0,60% 0,60% 30%,70% 40%,100% 40%,100% 60%,70% 60%,60% 70%,60% 100%,40% 100%,40% 70%,30% 60%,0 60%,0 40%,30% 40%,40% 30%);
+      pointer-events: none;
+      animation: twinkle 640ms ease-in-out infinite alternate;
+    }
+    .fish.golden::before { left: 3%; top: 4%; }
+    .fish.golden::after { right: -2%; bottom: 14%; width: 14%; animation-delay: -480ms; }
+    @keyframes twinkle { from { opacity: .55; transform: scale(.7); } to { opacity: 1; transform: scale(1.12); } }
+    @media (prefers-reduced-motion: reduce) { .fish.golden::before, .fish.golden::after { animation: none; } }
+    .fish img, .fish.rainbow::after, .cloud-icon {
+      transform: var(--facing);
+      display: block;
+      width: var(--sprite);
+      height: var(--sprite);
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .fish img, .fish.rainbow::after {
+      /* Clip the white matte from the supplied emoji along its silhouette. */
+      clip-path: polygon(35.2% 14.8%, 37.9% 14.8%, 39.8% 16.0%, 42.6% 16.0%, 50.8% 18.4%, 57.0% 21.5%, 58.6% 21.5%, 68.0% 27.3%, 73.8% 32.8%, 76.6% 36.7%, 79.7% 43.4%, 79.3% 44.5%, 78.1% 44.5%, 78.5% 45.3%, 85.2% 43.0%, 89.1% 40.2%, 94.1% 34.4%, 95.3% 34.4%, 95.7% 36.3%, 94.1% 46.9%, 94.1% 66.0%, 95.3% 75.4%, 93.4% 75.0%, 83.2% 67.2%, 78.9% 65.2%, 77.0% 65.2%, 77.0% 66.0%, 73.4% 68.4%, 75.4% 75.4%, 70.7% 75.4%, 66.8% 73.8%, 65.2% 73.8%, 62.9% 75.4%, 63.7% 80.5%, 65.6% 84.0%, 65.6% 85.2%, 64.1% 85.5%, 54.7% 83.6%, 49.2% 80.1%, 39.1% 80.5%, 27.7% 78.5%, 19.9% 75.0%, 12.5% 69.1%, 8.2% 62.9%, 7.8% 57.8%, 8.6% 57.0%, 10.9% 57.0%, 18.8% 60.2%, 16.4% 59.0%, 10.9% 55.9%, 6.0% 53.5%, 4.7% 52.3%, 5.1% 49.6%, 6.6% 45.3%, 9.4% 40.6%, 12.9% 35.9%, 16.8% 32.4%, 22.3% 28.9%, 27.3% 26.6%, 29.3% 23.0%, 31.6% 19.5%);
+    }
+    .fish.rainbow::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(115deg,#ff526d 10%,#ffae42 27%,#ffed56 39%,#5bd67b 51%,#4acbed 62%,#7378ff 73%,#da66ee 85%),url('fish.png') center/100% 100%;
+      background-blend-mode: color;
+    }
+    .cloud-icon { pointer-events: none; }
+    .cloud-icon use { pointer-events: visiblePainted; }
+    #debug {
+      color: #253f37; background: #f3f1dc; border: 2px solid #49675b;
+      border-radius: 5px; padding: 1.25rem; width: min(24rem, calc(100% - 2rem));
+      max-height: calc(100% - 2rem); overflow: auto; box-shadow: 0 4px 0 #49675b;
+    }
+    #debug::backdrop { background: rgb(35 58 52 / 30%); }
+    #debug header, #debug label, .debug-actions { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+    #debug h2 { margin: 0; font-size: 1.25rem; }
+    #debug fieldset { border: 0; padding: 0; margin: 1rem 0 0; }
+    #debug legend { font-weight: bold; padding: 0; }
+    #debug details { margin-top: .85rem; }
+    #debug summary { cursor: pointer; }
+    #debug label { margin-top: .55rem; font-size: .95rem; }
+    #debug input, #debug select, #debug button { font: inherit; color: inherit; border: 1px solid #668476; border-radius: 3px; background: #fffdf0; padding: .45rem .6rem; }
+    #debug input { width: 6rem; text-align: right; }
+    #debug input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: #49675b; }
+    #debug button { cursor: pointer; }
+    #debug :focus-visible { outline: 2px solid #365e50; outline-offset: 2px; }
+    #spawn-window, #debug-status { display: block; font-size: .875rem; margin-top: .8rem; }
+    #debug-status:empty { display: none; }
+    #basket {
+      position: absolute; z-index: 2; right: max(1rem, env(safe-area-inset-right));
+      --base-width: clamp(112px, 16vw, 176px);
+      bottom: max(1rem, env(safe-area-inset-bottom)); width: var(--base-width);
+      height: calc(var(--base-width) * .375);
+      padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none;
+    }
+    #basket canvas { width: 100%; height: 100%; }
+    #basket.held { right: auto; bottom: auto; cursor: grabbing; }
+    .debug-actions { flex-wrap: wrap; border-top: 1px solid #b5c4b1; padding-top: 1rem; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <main aria-label="Fish Pond game">
+    <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+      <defs>
+        <linearGradient id="cloud-light" x1=".3" y1="0" x2=".62" y2="1">
+          <stop stop-color="#fffef9"/>
+          <stop offset=".46" stop-color="#f8fafb"/>
+          <stop offset=".78" stop-color="#e3edf2"/>
+          <stop offset="1" stop-color="#c6d8e3"/>
+        </linearGradient>
+        <radialGradient id="cloud-billow" cx=".39" cy=".28" r=".72">
+          <stop offset=".12" stop-color="#fffefa"/>
+          <stop offset=".58" stop-color="#f5f9fb"/>
+          <stop offset=".84" stop-color="#d6e5ee" stop-opacity=".66"/>
+          <stop offset="1" stop-color="#d6e5ee" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="cloud-dimple">
+          <stop stop-color="#b8cbd6"/>
+          <stop offset=".55" stop-color="#d4e1e9"/>
+          <stop offset="1" stop-color="#f8fafb" stop-opacity="0"/>
+        </radialGradient>
+        <path id="cloud-outline" d="M 6 46
+          C 5 40 11 35 17 36 C 16 29 23 24 30 27
+          C 33 23 33 14 38 12 C 42 10 46 15 48 15
+          C 55 15 60 21 62 29
+          C 59 23 65 29 65 34 C 73 32 78 39 76 44
+          C 80 44 82 40 84 36 C 86 30 94 30 94 37
+          C 100 39 98 46 93 48 C 91 49 89 50 90 52
+          C 97 53 99 60 94 63 C 95 69 88 72 84 67
+          C 81 67 79 63 79 60 C 76 58 74 57 72 58
+          C 72 65 66 69 61 67 C 62 74 56 79 50 75
+          C 47 80 39 78 38 73 C 30 77 23 73 22 69
+          C 15 70 9 65 8 60 C 7 57 10 56 13 57
+          Q 16 58 19 59 Q 15 55 7 53 C 2 52 3 49 6 46 Z"/>
+        <clipPath id="cloud-contour"><use href="#cloud-outline"/></clipPath>
+        <g id="cloud-fish-art">
+          <use href="#cloud-outline" fill="url(#cloud-light)"/>
+          <g clip-path="url(#cloud-contour)" fill="url(#cloud-billow)">
+            <ellipse cx="89" cy="40" rx="9" ry="10"/>
+            <ellipse cx="87" cy="60" rx="9" ry="9"/>
+            <ellipse cx="62" cy="48" rx="16" ry="14"/>
+            <ellipse cx="46" cy="64" rx="18" ry="13"/>
+            <ellipse cx="22" cy="52" rx="19" ry="17"/>
+            <ellipse cx="44" cy="22" rx="17" ry="11"/>
+            <ellipse cx="39" cy="34" rx="13" ry="13"/>
+            <ellipse cx="45" cy="46" rx="21" ry="16"/>
+            <ellipse cx="18" cy="45" rx="4.4" ry="3.1" fill="url(#cloud-dimple)"/>
+          </g>
+        </g>
+      </defs>
+    </svg>
+    <template id="cloud-sprite"><svg class="cloud-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#cloud-fish-art"/></svg></template>
+    <canvas id="pond" aria-hidden="true"></canvas>
+    <div class="scores">
+      <output id="count" aria-label="Fish caught" aria-live="polite" aria-atomic="true">0 fish</output>
+      <output id="gold-count" aria-label="Golden fish caught" aria-live="polite" aria-atomic="true" hidden>0 golden fish</output>
+      <output id="rainbow-count" aria-label="Rainbow fish caught" aria-live="polite" aria-atomic="true" hidden><span id="rainbow-number">0</span> <span class="rainbow-label">rainbow fish</span></output>
+      <output id="cloud-count" aria-label="Cloud fish caught" aria-live="polite" aria-atomic="true" hidden>0 cloud fish</output>
+    </div>
+    <div id="school" aria-label="Jumping fish"></div>
+    <button id="basket" type="button" aria-label="Pick up fishing basket" aria-pressed="false" hidden>
+      <canvas width="64" height="24" aria-hidden="true"></canvas>
+    </button>
+  </main>
+  <dialog id="debug" aria-labelledby="debug-title">
+    <header>
+      <h2 id="debug-title">Pond debug</h2>
+      <button id="debug-close" type="button" autofocus>Close</button>
+    </header>
+    <fieldset>
+      <legend>Catch counts</legend>
+      <label>Normal fish <input type="number" id="debug-normal-count" min="0" step="1" required></label>
+      <label>Golden fish <input type="number" id="debug-golden-count" min="0" step="1" required></label>
+      <label>Rainbow fish <input type="number" id="debug-rainbow-count" min="0" step="1" required></label>
+      <label>Cloud fish <input type="number" id="debug-cloud-count" min="0" step="1" required></label>
+    </fieldset>
+    <fieldset>
+      <legend>Basket</legend>
+      <label>Enable basket <input type="checkbox" id="basket-enabled"></label>
+      <label>Rainbow catches to unlock <input type="number" name="basketRainbowThreshold" min="0" max="1000000" step="1" required></label>
+      <label>Use basket catch effects <input type="checkbox" id="basket-catch-effects" checked></label>
+    </fieldset>
+    <fieldset>
+      <legend>Golden chance</legend>
+      <label>Normal catches to unlock <input type="number" name="catchThreshold" min="0" max="1000000" step="1" required></label>
+      <label>Chance at unlock (%) <input type="number" name="chanceBase" min="0" max="100" step="any" required></label>
+      <label>Permanent gain per normal catch (%) <input type="number" name="chanceStep" min="0" max="100" step="any" required></label>
+      <label>Permanent chance cap (%) <input type="number" name="chanceCap" min="0" max="100" step="any" required></label>
+      <label>Fixed chance override (%) <input type="number" name="chanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Rainbow chance</legend>
+      <label>Golden catches to unlock <input type="number" name="rainbowThreshold" min="0" max="1000000" step="1" required></label>
+      <label>Chance at unlock (%) <input type="number" name="rainbowBase" min="0" max="100" step="any" required></label>
+      <label>Permanent gain per golden catch (%) <input type="number" name="rainbowStep" min="0" max="100" step="any" required></label>
+      <label>Permanent chance cap (%) <input type="number" name="rainbowCap" min="0" max="100" step="any" required></label>
+      <label>Fixed chance override (%) <input type="number" name="rainbowChanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Cloud chance</legend>
+      <label>Rainbow catches to unlock <input type="number" name="cloudThreshold" min="0" max="1000000" step="1" required></label>
+      <label>Chance at unlock (%) <input type="number" name="cloudBase" min="0" max="100" step="any" required></label>
+      <label>Permanent gain per rainbow catch (%) <input type="number" name="cloudStep" min="0" max="100" step="any" required></label>
+      <label>Permanent chance cap (%) <input type="number" name="cloudCap" min="0" max="100" step="any" required></label>
+      <label>Fixed chance override (%) <input type="number" name="cloudChanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
+    </fieldset>
+    <fieldset id="spawn-timing">
+      <legend>Spawn timing</legend>
+      <label>Starting minimum (ms) <input type="number" name="spawnInterval" min="0" max="60000" step="1" required></label>
+      <label>Starting maximum (ms) <input type="number" name="spawnMaximum" min="50" max="60000" step="1" required></label>
+      <label>Extra roll per gold (%) <input type="number" name="extraRollPercent" min="0" max="100" step="any" required></label>
+      <label>Maximum rolls <input type="number" name="maxRolls" min="1" max="1000000" step="1" required></label>
+      <details><summary>Minimum reductions (ms)</summary>
+        <label>Per catch <input type="number" name="minPerCatch" min="0" max="60000" step="1" required></label>
+        <label>All-catch reduction cap <input type="number" name="minCatchCap" min="0" max="60000" step="1" required></label>
+        <label>Extra per golden catch <input type="number" name="minPerGold" min="0" max="60000" step="1" required></label>
+        <label>Gold reduction cap <input type="number" name="minGoldCap" min="0" max="60000" step="1" required></label>
+        <label>Extra per rainbow catch <input type="number" name="minPerRainbow" min="0" max="60000" step="1" required></label>
+        <label>Rainbow reduction cap <input type="number" name="minRainbowCap" min="0" max="60000" step="1" required></label>
+      </details>
+      <details><summary>Maximum reductions (ms)</summary>
+        <label>Per catch <input type="number" name="maxPerCatch" min="0" max="60000" step="1" required></label>
+        <label>All-catch reduction cap <input type="number" name="maxCatchCap" min="0" max="60000" step="1" required></label>
+      </details>
+    </fieldset>
+    <output id="spawn-window" aria-live="off"></output>
+    <div class="debug-actions">
+      <button id="debug-defaults" type="button">Restore defaults</button>
+      <button id="reset-counters" type="button">Reset counters</button>
+    </div>
+    <output id="debug-status"></output>
+  </dialog>
+  <script src="scenery.js"></script>
+  <script src="basket.js"></script>
+  <script src="balance.js"></script>
+  <script src="progress.js"></script>
+  <script src="game.js"></script>
+  <script src="debug.js"></script>
+</body>
+</html>
