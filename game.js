@@ -4,7 +4,6 @@ const school = document.querySelector('#school');
 const count = document.querySelector('#count');
 const goldCount = document.querySelector('#gold-count');
 const rainbowCount = document.querySelector('#rainbow-count');
-const rainbowNumber = document.querySelector('#rainbow-number');
 const cloudCount = document.querySelector('#cloud-count');
 const effects = document.createElement('canvas');
 effects.setAttribute('aria-hidden','true');
@@ -31,12 +30,15 @@ function tierPercent(catches,threshold,base,gain,cap,override) {
 }
 
 function spawnBounds() {
-  const min = settings.spawnInterval - Math.min(score*settings.minPerCatch,settings.minCatchCap)
+  const min = settings.spawnInterval - Math.min(normalCatches()*settings.minPerNormal,settings.minNormalCap)
     - Math.min(goldenScore*settings.minPerGold,settings.minGoldCap)
-    - Math.min(rainbowScore*settings.minPerRainbow,settings.minRainbowCap);
+    - Math.min(rainbowScore*settings.minPerRainbow,settings.minRainbowCap)
+    - Math.min(cloudScore*settings.minPerCloud,settings.minCloudCap);
   const earlyCatches = Math.min(score,settings.earlyMaxCatches);
-  const laterReduction = Math.min((score-earlyCatches)*settings.maxPerCatch,settings.maxCatchCap);
-  const max = settings.spawnMaximum - earlyCatches*settings.earlyMaxPerCatch - laterReduction;
+  const middleCatches = Math.min(score-earlyCatches,settings.middleMaxCatches);
+  const lateCatches = Math.min(score-earlyCatches-middleCatches,settings.lateMaxCatches);
+  const max = settings.spawnMaximum - earlyCatches*settings.earlyMaxPerCatch
+    - middleCatches*settings.middleMaxPerCatch - lateCatches*settings.lateMaxPerCatch;
   return {min:Math.max(0,min), max:Math.max(0,min,max)};
 }
 
@@ -51,7 +53,10 @@ function spawnChances() {
 }
 
 function spawnRolls() {
-  const credit = Math.min((settings.maxRolls-1)*100, goldenScore*settings.extraRollPercent);
+  const cap = settings.rollCatchesPerType;
+  const eligible = Math.min(normalCatches(),cap) + Math.min(goldenScore,cap)
+    + Math.min(rainbowScore,cap) + Math.min(cloudScore,cap);
+  const credit = settings.startingExtraRollPercent + eligible*settings.extraRollPercent;
   return {guaranteed:1+Math.floor(credit/100), extraPercent:credit%100};
 }
 
@@ -66,13 +71,13 @@ function nextSpawnDelay() {
 }
 
 function resetSpawnTimer() {
-  nextJump = stampCount===0 ? Math.max(0,settings.firstJumpDelay-activeTime) : nextSpawnDelay();
+  if (stampCount) nextJump = activeTime + nextSpawnDelay();
 }
 const {gravity,highestOrigin,lowestOrigin,minPeak,maxPeak} = releaseBalance;
 const popRays = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 let width, height, sprite, score = 0;
 let goldenScore = 0, rainbowScore = 0, cloudScore = 0;
-let nextJump = 0, previousTime = null, lane = 0;
+let nextJump = settings.firstJumpDelay, previousTime = null, lane = 0;
 let activeTime = 0, nextStamp = 0, stampCount = 0;
 // 101 actual launch timestamps span the latest 100 intervals.
 const jumpStamps = new Float64Array(101);
@@ -112,7 +117,7 @@ function renderCounters() {
   count.textContent = `${score} fish`;
   goldCount.textContent = `${goldenScore} golden fish`;
   goldCount.hidden = goldenScore === 0;
-  rainbowNumber.textContent = rainbowScore;
+  rainbowCount.textContent = rainbowScore+' rainbow fish';
   rainbowCount.hidden = rainbowScore === 0;
   cloudCount.textContent = cloudScore+' cloud fish';
   cloudCount.hidden = cloudScore === 0;
@@ -400,23 +405,26 @@ function drawRainbowTrail() {
   brush.globalAlpha = 1;
 }
 
+function advanceSpawnSchedule() {
+  // Keep overdue jumps on the clock if a stalled frame exceeds the work limit.
+  for (let spawned=0; spawned<64 && nextJump<=activeTime; spawned++) {
+    jump().firstFrameMs = activeTime-nextJump;
+    const delay = nextSpawnDelay();
+    if (delay===0 && spawnBounds().max===0) {
+      nextJump = activeTime; // All-zero debug intervals allow one spawn per frame.
+      break;
+    }
+    nextJump += delay;
+  }
+}
+
 function frame(time) {
   const elapsed = previousTime === null ? 0 : time-previousTime;
   const dt = Math.min(elapsed,60);
   previousTime = time;
   activeTime += elapsed;
-  nextJump-=elapsed;
-  const hasJumps = nextJump <= 0;
-  // Bound work during stalls. Any unpaid time stays in nextJump for the next frame.
-  for (let spawned=0; nextJump<=0 && spawned<64; spawned++) {
-    jump().firstFrameMs = -nextJump;
-    const delay = nextSpawnDelay();
-    if (delay===0 && spawnBounds().max===0) {
-      nextJump=0; // An all-zero debug range has no finite rate. Spawn once per frame.
-      break;
-    }
-    nextJump += delay;
-  }
+  const previousStamp = nextStamp;
+  advanceSpawnSchedule();
   const opening = basket.sampleOpening();
   for(const f of fish) {
     const previousX = f.x, previousY = f.y;
@@ -470,12 +478,11 @@ function frame(time) {
   drawRainbowTrail();
   drawPops(dt);
   drawCatchParticles(dt);
-  if (hasJumps && document.querySelector('#debug').open) showProgression();
+  if (previousStamp!==nextStamp && document.querySelector('#debug').open) showProgression();
   requestAnimationFrame(frame);
 }
 resize();
 applyProgress(readProgress());
 new ResizeObserver(resize).observe(stage);
-resetSpawnTimer();
 document.addEventListener('visibilitychange',()=>{ previousTime=null; });
 requestAnimationFrame(frame);

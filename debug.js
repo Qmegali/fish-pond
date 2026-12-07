@@ -18,14 +18,15 @@ function showProgression() {
   const {guaranteed,extraPercent} = spawnRolls();
   // The expected minimum of n uniform rolls is 1/(n+1) of the interval.
   const p = extraPercent/100;
-  const average = min + (max-min)*((1-p)/(guaranteed+1) + p/(guaranteed+2));
+  const biasedMean = (1-p)/(guaranteed+1) + p/(guaranteed+2);
+  const average = min + (max-min)*biasedMean;
   const intervals = stampCount-1;
   const newest = (nextStamp+jumpStamps.length-1)%jumpStamps.length;
   const oldest = (nextStamp+jumpStamps.length-stampCount)%jumpStamps.length;
   const actual = intervals > 0 ? `${Number(((jumpStamps[newest]-jumpStamps[oldest])/intervals).toFixed(1))} ms` : '—';
   const rolls = `${guaranteed} ${guaranteed===1 ? 'roll' : 'rolls'}`;
   const bonus = extraPercent ? `, ${Number(extraPercent.toFixed(4))}% chance of one more` : '';
-  spawnWindow.textContent = `${odds} · Min ${min} ms · Intended avg ${Number(average.toFixed(1))} ms · Actual avg ${actual} (last ${intervals} intervals) · Max ${max} ms · ${rolls}${bonus}.`;
+  spawnWindow.textContent = `${odds} · Range ${min}–${max} ms · Intended avg ${Number(average.toFixed(1))} ms · Actual avg ${actual} (last ${intervals} intervals) · ${rolls}${bonus}.`;
 }
 
 function showSettings() {

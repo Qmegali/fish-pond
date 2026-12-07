@@ -31,13 +31,14 @@
       font-size: clamp(1.125rem, 2.5vw, 1.75rem);
       letter-spacing: -.035em;
     }
-    #rainbow-count { color: #000; }
     #cloud-count {
-      color: #fbfdff;
+      color: #fffefa;
       font-weight: 400;
-      text-shadow: 0 1px 1px #627d8c, 0 0 2px #849ba5;
+      -webkit-text-stroke: .065em #5b7381;
+      paint-order: stroke fill;
+      text-shadow: 0 .05em .09em rgb(76 101 117 / 42%);
     }
-    #rainbow-count .rainbow-label {
+    #rainbow-count {
       background: linear-gradient(90deg,#a73050,#9b4c18,#826400,#317539,#126d80,#4b50a4,#873f96);
       background-clip: text; color: transparent;
     }
@@ -166,7 +167,7 @@
     <div class="scores">
       <output id="count" aria-label="Fish caught" aria-live="polite" aria-atomic="true">0 fish</output>
       <output id="gold-count" aria-label="Golden fish caught" aria-live="polite" aria-atomic="true" hidden>0 golden fish</output>
-      <output id="rainbow-count" aria-label="Rainbow fish caught" aria-live="polite" aria-atomic="true" hidden><span id="rainbow-number">0</span> <span class="rainbow-label">rainbow fish</span></output>
+      <output id="rainbow-count" aria-label="Rainbow fish caught" aria-live="polite" aria-atomic="true" hidden>0 rainbow fish</output>
       <output id="cloud-count" aria-label="Cloud fish caught" aria-live="polite" aria-atomic="true" hidden>0 cloud fish</output>
     </div>
     <div id="school" aria-label="Jumping fish"></div>
@@ -220,21 +221,26 @@
       <legend>Spawn timing</legend>
       <label>Starting minimum (ms) <input type="number" name="spawnInterval" min="0" max="60000" step="1" required></label>
       <label>Starting maximum (ms) <input type="number" name="spawnMaximum" min="50" max="60000" step="1" required></label>
-      <label>Extra roll per gold (%) <input type="number" name="extraRollPercent" min="0" max="100" step="any" required></label>
-      <label>Maximum rolls <input type="number" name="maxRolls" min="1" max="1000000" step="1" required></label>
+      <label>Starting extra roll chance (%) <input type="number" name="startingExtraRollPercent" min="0" step="any" required></label>
+      <label>Extra roll chance per catch (%) <input type="number" name="extraRollPercent" min="0" max="100" step="any" required></label>
+      <label>Contributing catches per fish type <input type="number" name="rollCatchesPerType" min="0" max="1000000" step="1" required></label>
       <details><summary>Minimum reductions (ms)</summary>
-        <label>Per catch <input type="number" name="minPerCatch" min="0" max="60000" step="1" required></label>
-        <label>All-catch reduction cap <input type="number" name="minCatchCap" min="0" max="60000" step="1" required></label>
-        <label>Extra per golden catch <input type="number" name="minPerGold" min="0" max="60000" step="1" required></label>
+        <label>Per normal catch <input type="number" name="minPerNormal" min="0" max="60000" step="1" required></label>
+        <label>Normal reduction cap <input type="number" name="minNormalCap" min="0" max="60000" step="1" required></label>
+        <label>Per golden catch <input type="number" name="minPerGold" min="0" max="60000" step="1" required></label>
         <label>Gold reduction cap <input type="number" name="minGoldCap" min="0" max="60000" step="1" required></label>
-        <label>Extra per rainbow catch <input type="number" name="minPerRainbow" min="0" max="60000" step="1" required></label>
+        <label>Per rainbow catch <input type="number" name="minPerRainbow" min="0" max="60000" step="1" required></label>
         <label>Rainbow reduction cap <input type="number" name="minRainbowCap" min="0" max="60000" step="1" required></label>
+        <label>Per cloud catch <input type="number" name="minPerCloud" min="0" max="60000" step="1" required></label>
+        <label>Cloud reduction cap <input type="number" name="minCloudCap" min="0" max="60000" step="1" required></label>
       </details>
       <details><summary>Maximum reductions (ms)</summary>
         <label>Initial catch count <input type="number" name="earlyMaxCatches" min="0" max="1000000" step="1" required></label>
         <label>Per initial catch <input type="number" name="earlyMaxPerCatch" min="0" max="60000" step="1" required></label>
-        <label>Per later catch <input type="number" name="maxPerCatch" min="0" max="60000" step="1" required></label>
-        <label>Later reduction cap <input type="number" name="maxCatchCap" min="0" max="60000" step="1" required></label>
+        <label>Second stage catch count <input type="number" name="middleMaxCatches" min="0" max="1000000" step="1" required></label>
+        <label>Per second stage catch <input type="number" name="middleMaxPerCatch" min="0" max="60000" step="1" required></label>
+        <label>Final stage catch count <input type="number" name="lateMaxCatches" min="0" max="1000000" step="1" required></label>
+        <label>Per final stage catch <input type="number" name="lateMaxPerCatch" min="0" max="60000" step="1" required></label>
       </details>
     </fieldset>
     <output id="spawn-window" aria-live="off"></output>

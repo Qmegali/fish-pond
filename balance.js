@@ -21,26 +21,31 @@ const releaseBalance = Object.freeze({
   cloudCap: 4,
   cloudChanceOverride: null,
 
-  basketEnabled: true,
+  basketEnabled: false,
   basketRainbowThreshold: 5,
   basketCatchEffects: true,
 
   // Spawn intervals and reductions in milliseconds.
   firstJumpDelay: 2000,
-  spawnInterval: 1000,
-  spawnMaximum: 10000,
-  minPerCatch: 5,
-  minCatchCap: 500,
-  minPerGold: 10,
-  minGoldCap: 100,
-  minPerRainbow: 10,
-  minRainbowCap: 100,
-  earlyMaxCatches: 20,
-  earlyMaxPerCatch: 250,
-  maxPerCatch: 10, // Per catch after the early reduction.
-  maxCatchCap: 2000, // Cap on the later reduction alone.
-  extraRollPercent: 2, // Per golden catch.
-  maxRolls: 2,
+  spawnInterval: 800,
+  spawnMaximum: 8000,
+  minPerNormal: 5,
+  minNormalCap: 50,
+  minPerGold: 5,
+  minGoldCap: 50,
+  minPerRainbow: 5,
+  minRainbowCap: 50,
+  minPerCloud: 5,
+  minCloudCap: 50,
+  earlyMaxCatches: 10,
+  earlyMaxPerCatch: 200,
+  middleMaxCatches: 20,
+  middleMaxPerCatch: 50,
+  lateMaxCatches: 50,
+  lateMaxPerCatch: 20,
+  startingExtraRollPercent: 0,
+  extraRollPercent: 4, // Percentage points per eligible catch.
+  rollCatchesPerType: 25,
 
   // Jump heights and starting depths are fractions of the pond height.
   gravity: 2.15, // Pond heights per second squared.
