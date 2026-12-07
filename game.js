@@ -34,7 +34,9 @@ function spawnBounds() {
   const min = settings.spawnInterval - Math.min(score*settings.minPerCatch,settings.minCatchCap)
     - Math.min(goldenScore*settings.minPerGold,settings.minGoldCap)
     - Math.min(rainbowScore*settings.minPerRainbow,settings.minRainbowCap);
-  const max = settings.spawnMaximum - Math.min(score*settings.maxPerCatch,settings.maxCatchCap);
+  const earlyCatches = Math.min(score,settings.earlyMaxCatches);
+  const laterReduction = Math.min((score-earlyCatches)*settings.maxPerCatch,settings.maxCatchCap);
+  const max = settings.spawnMaximum - earlyCatches*settings.earlyMaxPerCatch - laterReduction;
   return {min:Math.max(0,min), max:Math.max(0,min,max)};
 }
 
@@ -61,6 +63,10 @@ function nextSpawnDelay() {
   // The shortest of n uniform rolls exceeds x with probability (1-x)^n.
   const shortestFraction = -Math.expm1(Math.log1p(-Math.random()) / rolls);
   return min + (max-min)*shortestFraction;
+}
+
+function resetSpawnTimer() {
+  nextJump = stampCount===0 ? Math.max(0,settings.firstJumpDelay-activeTime) : nextSpawnDelay();
 }
 const {gravity,highestOrigin,lowestOrigin,minPeak,maxPeak} = releaseBalance;
 const popRays = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
@@ -470,7 +476,6 @@ function frame(time) {
 resize();
 applyProgress(readProgress());
 new ResizeObserver(resize).observe(stage);
-jump(.32);
-nextJump=nextSpawnDelay();
+resetSpawnTimer();
 document.addEventListener('visibilitychange',()=>{ previousTime=null; });
 requestAnimationFrame(frame);

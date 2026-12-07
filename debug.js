@@ -45,7 +45,7 @@ function showCountFields() {
 }
 
 function refreshAfterCountEdit() {
-  nextJump = nextSpawnDelay();
+  resetSpawnTimer();
   showProgression();
 }
 
@@ -87,7 +87,7 @@ for (const [key,input] of Object.entries(debugFields)) {
     if (key==='basketRainbowThreshold') updateBasket();
     debugStatus.textContent = '';
     if (input.closest('#spawn-timing')) {
-      nextJump = nextSpawnDelay();
+      resetSpawnTimer();
     }
     showProgression();
   });
@@ -134,7 +134,7 @@ document.querySelector('#debug-close').addEventListener('click', () => debugPane
 document.querySelector('#debug-defaults').addEventListener('click', () => {
   Object.assign(settings, releaseBalance);
   updateBasket();
-  nextJump = nextSpawnDelay();
+  resetSpawnTimer();
   showSettings();
   debugStatus.textContent = 'Default settings restored.';
 });

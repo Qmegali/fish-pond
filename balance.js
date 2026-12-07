@@ -26,16 +26,19 @@ const releaseBalance = Object.freeze({
   basketCatchEffects: true,
 
   // Spawn intervals and reductions in milliseconds.
+  firstJumpDelay: 2000,
   spawnInterval: 1000,
-  spawnMaximum: 4000,
+  spawnMaximum: 10000,
   minPerCatch: 5,
   minCatchCap: 500,
   minPerGold: 10,
   minGoldCap: 100,
   minPerRainbow: 10,
   minRainbowCap: 100,
-  maxPerCatch: 10,
-  maxCatchCap: 1000,
+  earlyMaxCatches: 20,
+  earlyMaxPerCatch: 250,
+  maxPerCatch: 10, // Per catch after the early reduction.
+  maxCatchCap: 2000, // Cap on the later reduction alone.
   extraRollPercent: 2, // Per golden catch.
   maxRolls: 2,
 

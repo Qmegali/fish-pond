@@ -231,8 +231,10 @@
         <label>Rainbow reduction cap <input type="number" name="minRainbowCap" min="0" max="60000" step="1" required></label>
       </details>
       <details><summary>Maximum reductions (ms)</summary>
-        <label>Per catch <input type="number" name="maxPerCatch" min="0" max="60000" step="1" required></label>
-        <label>All-catch reduction cap <input type="number" name="maxCatchCap" min="0" max="60000" step="1" required></label>
+        <label>Initial catch count <input type="number" name="earlyMaxCatches" min="0" max="1000000" step="1" required></label>
+        <label>Per initial catch <input type="number" name="earlyMaxPerCatch" min="0" max="60000" step="1" required></label>
+        <label>Per later catch <input type="number" name="maxPerCatch" min="0" max="60000" step="1" required></label>
+        <label>Later reduction cap <input type="number" name="maxCatchCap" min="0" max="60000" step="1" required></label>
       </details>
     </fieldset>
     <output id="spawn-window" aria-live="off"></output>
