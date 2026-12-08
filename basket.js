@@ -51,6 +51,7 @@ function createBasket(stage) {
   paintBasket(canvas);
   let entryAnimation = null;
   let held = false, pointerId = null, touchDrag = false;
+  let heldKey = null;
   let current, previous, trayWidth, trayHeight;
 
   function move(clientX,clientY) {
@@ -69,10 +70,11 @@ function createBasket(stage) {
     if (pointerId!==null && button.hasPointerCapture(pointerId)) button.releasePointerCapture(pointerId);
     pointerId = null;
     touchDrag = false;
+    heldKey = null;
     button.classList.remove('held');
     button.style.removeProperty('left');
     button.style.removeProperty('top');
-    button.setAttribute('aria-label','Pick up fishing basket');
+    button.setAttribute('aria-label','Hold fishing basket');
     button.setAttribute('aria-pressed','false');
   }
 
@@ -82,7 +84,7 @@ function createBasket(stage) {
     trayHeight = rect.height;
     entryAnimation?.cancel();
     button.classList.add('held');
-    button.setAttribute('aria-label','Return fishing basket');
+    button.setAttribute('aria-label','Holding fishing basket');
     button.setAttribute('aria-pressed','true');
     held = true;
     // Each pickup has its own anchor so released sprays finish where the basket was.
@@ -106,38 +108,41 @@ function createBasket(stage) {
       }
     }
   }
-  document.addEventListener('pointerdown',event=>{
-    if (!held || touchDrag) return;
-    dock();
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  },true);
   button.addEventListener('pointerdown',event=>{
     if (held || event.button!==0 || !event.isPrimary) return;
     event.preventDefault();
     pointerId = event.pointerId;
     touchDrag = event.pointerType!=='mouse';
-    if (touchDrag) button.setPointerCapture(pointerId);
+    button.setPointerCapture(pointerId);
     pickup(event.clientX,event.clientY);
   });
   window.addEventListener('pointermove',event=>{
-    if (held && (pointerId===null || event.pointerId===pointerId)) move(event.clientX,event.clientY);
+    if (!held || event.pointerId!==pointerId) return;
+    if (!(event.buttons & 1)) dock();
+    else move(event.clientX,event.clientY);
   });
   window.addEventListener('pointerup',event=>{
-    if (touchDrag && event.pointerId===pointerId) dock();
+    if (event.pointerId===pointerId) dock();
   });
   window.addEventListener('pointercancel',event=>{ if (event.pointerId===pointerId) dock(); });
   button.addEventListener('lostpointercapture',event=>{ if (event.pointerId===pointerId) dock(); });
   window.addEventListener('blur',dock);
   window.addEventListener('resize',dock);
 
-  button.addEventListener('click',event=>{
-    if (event.detail!==0) return;
-    if (held) { dock(); return; }
-    const r = button.getBoundingClientRect();
-    pickup(r.left+r.width/2,r.top+r.height*.4);
+  button.addEventListener('blur',()=>{ if (heldKey) dock(); });
+  button.addEventListener('keyup',event=>{
+    if (heldKey===event.key) { event.preventDefault(); dock(); }
   });
   button.addEventListener('keydown',event=>{
+    if (event.key===' ' || event.key==='Enter') {
+      event.preventDefault();
+      if (!held && !event.repeat) {
+        heldKey = event.key;
+        const r = button.getBoundingClientRect();
+        pickup(r.left+r.width/2,r.top+r.height*.4);
+      }
+      return;
+    }
     if (!held) return;
     if (event.key==='Escape') { dock(); return; }
     const delta = {ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[event.key];
@@ -155,5 +160,5 @@ function createBasket(stage) {
     previous = {...current};
     return opening;
   }
-  return {setAvailable,dock,sampleOpening};
+  return {setAvailable,dock,sampleOpening,get held() { return held; }};
 }

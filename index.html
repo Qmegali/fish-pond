@@ -12,6 +12,15 @@
     main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: manipulation; user-select: none; }
     canvas { display: block; image-rendering: pixelated; }
     #pond, #school { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #school.can-catch { cursor: pointer; }
+    #hitboxes { position: absolute; inset: 0; pointer-events: none; opacity: .4; }
+    #hitboxes[hidden] { display: none; }
+    #live-stats { position: absolute; z-index: 2; left: .6rem; bottom: .6rem;
+      max-width: calc(100% - 1.2rem); padding: .45rem .65rem; margin: 0;
+      white-space: pre-wrap; pointer-events: none;
+      color: #25453c; background: rgb(250 252 235 / 90%); font: 12px/1.4 monospace; }
+    #spawn-window { white-space: pre-line; }
+    #school .fish { cursor: inherit; }
     .scores {
       position: absolute;
       z-index: 1;
@@ -66,7 +75,7 @@
       width: var(--sprite);
       height: var(--sprite);
       pointer-events: auto;
-      cursor: pointer;
+      cursor: inherit;
     }
     .fish img, .fish.rainbow::after {
       /* Clip the white matte from the supplied emoji along its silhouette. */
@@ -81,7 +90,7 @@
     .cloud-icon use { pointer-events: visiblePainted; }
     #debug {
       color: #253f37; background: #f3f1dc; border: 2px solid #49675b;
-      border-radius: 5px; padding: 1.25rem; width: min(24rem, calc(100% - 2rem));
+      border-radius: 5px; padding: .8rem; width: min(37rem, calc(100% - 1rem));
       max-height: calc(100% - 2rem); overflow: auto; box-shadow: 0 4px 0 #49675b;
     }
     #debug::backdrop { background: rgb(35 58 52 / 30%); }
@@ -89,16 +98,43 @@
     #debug h2 { margin: 0; font-size: 1.25rem; }
     #debug fieldset { border: 0; padding: 0; margin: 1rem 0 0; }
     #debug legend { font-weight: bold; padding: 0; }
-    #debug details { margin-top: .85rem; }
+    #debug details { margin-top: .4rem; }
     #debug summary { cursor: pointer; }
-    #debug label { margin-top: .55rem; font-size: .95rem; }
-    #debug input, #debug select, #debug button { font: inherit; color: inherit; border: 1px solid #668476; border-radius: 3px; background: #fffdf0; padding: .45rem .6rem; }
+    #debug label { margin-top: .25rem; font-size: .875rem; }
+    #debug input, #debug select, #debug button { font: inherit; color: inherit; border: 1px solid #668476; border-radius: 3px; background: #fffdf0; padding: .2rem .35rem; }
     #debug input { width: 6rem; text-align: right; }
     #debug input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: #49675b; }
     #debug button { cursor: pointer; }
     #debug :focus-visible { outline: 2px solid #365e50; outline-offset: 2px; }
     #spawn-window, #debug-status { display: block; font-size: .875rem; margin-top: .8rem; }
     #debug-status:empty { display: none; }
+    #debug .stage-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; margin: .4rem 0; }
+    #endgame-range { font-weight: bold; }
+    #stage-bound { display: inline-flex; }
+    #stage-bound button:first-child { border-radius: 4px 0 0 4px; }
+    #stage-bound button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
+    #debug button[aria-pressed="true"] { background: #3e6053; border-color: #3e6053; color: white; }
+    #debug fieldset.counts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .4rem; }
+    #debug .counts label { display: grid; gap: .12rem; justify-content: stretch; }
+    #debug .counts label input { width: 100%; min-width: 0; }
+    #interval-preview figure { margin: .5rem 0; font-size: .82rem; }
+    #interval-chart { width: 100%; height: 9rem; display: block; background: #e8ecdc; margin-top: .4rem; }
+    #plot-scale { display: block; margin: .2rem 0 .4rem; font-size: .78rem; }
+    .plot-axis { display:flex; justify-content:space-between; }
+    #interval-preview table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    #interval-preview th, #interval-preview td { padding: .15rem .25rem; text-align: right; }
+    #interval-preview th { text-align: left; }
+    .tuning-table thead button { width: 100%; padding-inline: 0; }
+    .tuning-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .84rem; }
+    .tuning-table th, .tuning-table td { text-align: right; padding: .2rem; border-bottom: 1px solid #c6d1ba; }
+    .tuning-table th:first-child { width: 32%; text-align: left; }
+    #debug .tuning-table input { width: 100%; min-width: 0; }
+    #debug .tuning-table input[readonly] { background: transparent; border-color: transparent; font-weight: bold; }
+    @media (min-width: 560px) {
+      #debug fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem 1rem; }
+      #debug fieldset > details { grid-column: 1 / -1; }
+      #debug fieldset > label input[type=number] { width: 5rem; }
+    }
     #basket {
       position: absolute; z-index: 2; right: max(1rem, env(safe-area-inset-right));
       --base-width: clamp(112px, 16vw, 176px);
@@ -171,7 +207,9 @@
       <output id="cloud-count" aria-label="Cloud fish caught" aria-live="polite" aria-atomic="true" hidden>0 cloud fish</output>
     </div>
     <div id="school" aria-label="Jumping fish"></div>
-    <button id="basket" type="button" aria-label="Pick up fishing basket" aria-pressed="false" hidden>
+    <canvas id="hitboxes" aria-hidden="true" hidden></canvas>
+    <pre id="live-stats" hidden aria-live="off"></pre>
+    <button id="basket" type="button" aria-label="Hold fishing basket" aria-pressed="false" hidden>
       <canvas width="64" height="24" aria-hidden="true"></canvas>
     </button>
   </main>
@@ -180,69 +218,87 @@
       <h2 id="debug-title">Pond debug</h2>
       <button id="debug-close" type="button" autofocus>Close</button>
     </header>
-    <fieldset>
-      <legend>Catch counts</legend>
-      <label>Normal fish <input type="number" id="debug-normal-count" min="0" step="1" required></label>
-      <label>Golden fish <input type="number" id="debug-golden-count" min="0" step="1" required></label>
-      <label>Rainbow fish <input type="number" id="debug-rainbow-count" min="0" step="1" required></label>
-      <label>Cloud fish <input type="number" id="debug-cloud-count" min="0" step="1" required></label>
+    <fieldset class="counts"><legend>Catch counts</legend>
+      <label>Normal <input type="number" id="debug-normal-count" min="0" step="1" required></label>
+      <label>Golden <input type="number" id="debug-golden-count" min="0" step="1" required></label>
+      <label>Rainbow <input type="number" id="debug-rainbow-count" min="0" step="1" required></label>
+      <label>Cloud <input type="number" id="debug-cloud-count" min="0" step="1" required></label>
     </fieldset>
     <fieldset>
-      <legend>Basket</legend>
+      <legend>Spawn rate</legend>
+      <label>Base minimum interval (ms) <input type="number" name="baseMinInterval" min="0" step="any" required></label>
+      <label>Base maximum interval (ms) <input type="number" name="baseMaxInterval" min="0.01" step="any" required></label>
+      <label>Starting extra roll (%) <input type="number" name="startingRollCredit" min="0" max="1000000" step="any" required></label>
+      <label>Starting fish per minute <output id="base-rate"></output></label>
+      <label>Show live stats in corner <input type="checkbox" id="show-live-stats"></label>
+      <details id="interval-preview"><summary>Roll interval visualizer</summary>
+        <label>Preview phase <select id="preview-phase"><option value="live">Live lull phase</option><option value="1">Full bonus</option><option value="0">Full lull</option></select></label>
+        <figure><figcaption>Spawn interval probability density</figcaption>
+          <canvas id="interval-chart" width="800" height="200" aria-label="Theoretical spawn interval probability density" role="img" aria-describedby="plot-scale"></canvas>
+          <div class="plot-axis"><span id="plot-min"></span><span id="plot-mid"></span><span id="plot-max"></span></div>
+          <small id="plot-scale"></small>
+          <table aria-label="Interval statistics"><tbody id="plot-summary"></tbody></table>
+          <output id="roll-count"></output>
+        </figure>
+      </details>
+      <details open><summary>Interval reductions</summary>
+        <div class="stage-toolbar">
+          <div id="stage-bound" role="group" aria-label="Interval to edit"><button type="button" data-bound="min">Minimum</button><button type="button" data-bound="max">Maximum</button></div>
+          <output id="endgame-range" aria-live="polite"></output>
+        </div>
+        <table class="tuning-table" id="stage-table">
+          <thead><tr><th scope="col">Stage</th><th scope="col"><button type="button" data-result="rate" title="Calculate ms/catch">ms/catch</button></th><th scope="col"><button type="button" data-result="cap" title="Calculate Cap (ms)">Cap (ms)</button></th><th scope="col"><button type="button" data-result="count" title="Calculate Catches">Catches</button></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </details>
+      <details><summary>Lulls</summary>
+        <label>Enable lulls <input type="checkbox" id="lulls-enabled"></label>
+        <label>Shortest start-to-start gap (s) <input name="lullSpacingMin" type="number" min="0.1" max="3600" step="any" required></label>
+        <label>Longest start-to-start gap (s) <input name="lullSpacingMax" type="number" min="0.1" max="3600" step="any" required></label>
+        <label>Fade bonus out (s) <input name="lullFadeOut" type="number" min="0.1" max="3600" step="any" required></label>
+        <label>Shortest hold (s) <input name="lullHoldMin" type="number" min="0.1" max="3600" step="any" required></label>
+        <label>Longest hold (s) <input name="lullHoldMax" type="number" min="0.1" max="3600" step="any" required></label>
+        <label>Fade bonus in (s) <input name="lullFadeIn" type="number" min="0.1" max="3600" step="any" required></label>
+        <button type="button" id="preview-lull">Start lull now</button>
+      </details>
+      <details><summary>Extra rolls per fish</summary>
+        <table id="bonus-table" class="tuning-table">
+          <thead><tr><th scope="col">Fish</th><th scope="col"><button type="button" data-result="rate" title="Calculate Per catch (%)">Per catch (%)</button></th><th scope="col"><button type="button" data-result="cap" title="Calculate Cap (%)">Cap (%)</button></th><th scope="col"><button type="button" data-result="count" title="Calculate Catches">Catches</button></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </details>
+    </fieldset>
+    <details><summary>Basket</summary>
       <label>Enable basket <input type="checkbox" id="basket-enabled"></label>
       <label>Rainbow catches to unlock <input type="number" name="basketRainbowThreshold" min="0" max="1000000" step="1" required></label>
       <label>Use basket catch effects <input type="checkbox" id="basket-catch-effects" checked></label>
-    </fieldset>
-    <fieldset>
-      <legend>Golden chance</legend>
+    </details>
+    <details><summary>Golden chance</summary>
       <label>Normal catches to unlock <input type="number" name="catchThreshold" min="0" max="1000000" step="1" required></label>
       <label>Chance at unlock (%) <input type="number" name="chanceBase" min="0" max="100" step="any" required></label>
       <label>Permanent gain per normal catch (%) <input type="number" name="chanceStep" min="0" max="100" step="any" required></label>
       <label>Permanent chance cap (%) <input type="number" name="chanceCap" min="0" max="100" step="any" required></label>
       <label>Fixed chance override (%) <input type="number" name="chanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
-    </fieldset>
-    <fieldset>
-      <legend>Rainbow chance</legend>
+    </details>
+    <details><summary>Rainbow chance</summary>
       <label>Golden catches to unlock <input type="number" name="rainbowThreshold" min="0" max="1000000" step="1" required></label>
       <label>Chance at unlock (%) <input type="number" name="rainbowBase" min="0" max="100" step="any" required></label>
       <label>Permanent gain per golden catch (%) <input type="number" name="rainbowStep" min="0" max="100" step="any" required></label>
       <label>Permanent chance cap (%) <input type="number" name="rainbowCap" min="0" max="100" step="any" required></label>
       <label>Fixed chance override (%) <input type="number" name="rainbowChanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
-    </fieldset>
-    <fieldset>
-      <legend>Cloud chance</legend>
+    </details>
+    <details><summary>Cloud chance</summary>
       <label>Rainbow catches to unlock <input type="number" name="cloudThreshold" min="0" max="1000000" step="1" required></label>
       <label>Chance at unlock (%) <input type="number" name="cloudBase" min="0" max="100" step="any" required></label>
       <label>Permanent gain per rainbow catch (%) <input type="number" name="cloudStep" min="0" max="100" step="any" required></label>
       <label>Permanent chance cap (%) <input type="number" name="cloudCap" min="0" max="100" step="any" required></label>
       <label>Fixed chance override (%) <input type="number" name="cloudChanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
-    </fieldset>
-    <fieldset id="spawn-timing">
-      <legend>Spawn timing</legend>
-      <label>Starting minimum (ms) <input type="number" name="spawnInterval" min="0" max="60000" step="1" required></label>
-      <label>Starting maximum (ms) <input type="number" name="spawnMaximum" min="50" max="60000" step="1" required></label>
-      <label>Starting extra roll chance (%) <input type="number" name="startingExtraRollPercent" min="0" step="any" required></label>
-      <label>Extra roll chance per catch (%) <input type="number" name="extraRollPercent" min="0" max="100" step="any" required></label>
-      <label>Contributing catches per fish type <input type="number" name="rollCatchesPerType" min="0" max="1000000" step="1" required></label>
-      <details><summary>Minimum reductions (ms)</summary>
-        <label>Per normal catch <input type="number" name="minPerNormal" min="0" max="60000" step="1" required></label>
-        <label>Normal reduction cap <input type="number" name="minNormalCap" min="0" max="60000" step="1" required></label>
-        <label>Per golden catch <input type="number" name="minPerGold" min="0" max="60000" step="1" required></label>
-        <label>Gold reduction cap <input type="number" name="minGoldCap" min="0" max="60000" step="1" required></label>
-        <label>Per rainbow catch <input type="number" name="minPerRainbow" min="0" max="60000" step="1" required></label>
-        <label>Rainbow reduction cap <input type="number" name="minRainbowCap" min="0" max="60000" step="1" required></label>
-        <label>Per cloud catch <input type="number" name="minPerCloud" min="0" max="60000" step="1" required></label>
-        <label>Cloud reduction cap <input type="number" name="minCloudCap" min="0" max="60000" step="1" required></label>
-      </details>
-      <details><summary>Maximum reductions (ms)</summary>
-        <label>Initial catch count <input type="number" name="earlyMaxCatches" min="0" max="1000000" step="1" required></label>
-        <label>Per initial catch <input type="number" name="earlyMaxPerCatch" min="0" max="60000" step="1" required></label>
-        <label>Second stage catch count <input type="number" name="middleMaxCatches" min="0" max="1000000" step="1" required></label>
-        <label>Per second stage catch <input type="number" name="middleMaxPerCatch" min="0" max="60000" step="1" required></label>
-        <label>Final stage catch count <input type="number" name="lateMaxCatches" min="0" max="1000000" step="1" required></label>
-        <label>Per final stage catch <input type="number" name="lateMaxPerCatch" min="0" max="60000" step="1" required></label>
-      </details>
-    </fieldset>
+    </details>
+    <details><summary>Catch hitboxes</summary>
+      <label>Show hitboxes (teal: mouse/pen, amber: touch) <input type="checkbox" id="show-hitboxes"></label>
+      <label>Mouse / pen margin (px) <input type="number" name="mouseCatchMargin" min="0" max="100" step="any" required></label>
+      <label>Touch margin (px) <input type="number" name="touchCatchMargin" min="0" max="100" step="any" required></label>
+    </details>
     <output id="spawn-window" aria-live="off"></output>
     <div class="debug-actions">
       <button id="debug-defaults" type="button">Restore defaults</button>
@@ -254,7 +310,9 @@
   <script src="basket.js"></script>
   <script src="balance.js"></script>
   <script src="progress.js"></script>
+  <script src="spawning.js"></script>
   <script src="game.js"></script>
+  <script src="interval-preview.js"></script>
   <script src="debug.js"></script>
 </body>
 </html>
