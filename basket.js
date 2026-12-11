@@ -152,10 +152,12 @@ function createBasket(stage) {
     move(r.left+r.width/2+delta[0],r.top+r.height*.4+delta[1]);
   });
 
-  function sampleOpening() {
+  function sampleOpening(elapsed) {
     if (!held) return null;
     const scaleY = trayHeight/canvas.height;
-    const opening = {previous,current,halfWidth:trayWidth*(.5-basketRim.left/canvas.width),
+    const seconds=elapsed/1000;
+    const opening = {previous,current,elapsed,vx:seconds>0 ? (current.x-previous.x)/seconds : 0,
+      vy:seconds>0 ? (current.y-previous.y)/seconds : 0,halfWidth:trayWidth*(.5-basketRim.left/canvas.width),
       halfHeight:basketRim.height*scaleY/2};
     previous = {...current};
     return opening;

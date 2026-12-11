@@ -113,7 +113,7 @@ function advanceSpawnSchedule() {
     const remaining = 1-progress;
     const atJump = Math.sqrt(Math.max(0,from*from+2*(to-from)*remaining/elapsed));
     scheduleTime += Math.min(elapsed,2*remaining/(from+atJump));
-    jump().firstFrameMs = activeTime-scheduleTime;
+    jump(scheduleTime).firstFrameMs = activeTime-scheduleTime;
     rollWait();
   }
 }

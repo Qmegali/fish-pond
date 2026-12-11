@@ -1,10 +1,16 @@
 // Draw on a small integer grid so the landscape keeps its pixel edges at every size.
 const pond = document.querySelector('#pond');
-function paintPond(width, height) {
+const pondPalettes={
+    clear:['#c4e2dc','#f0eed1','#a8d2c3','#96c7b9','#76b0a5'],
+    rain:['#718fad','#d2dcd7','#7eb6bc','#65a7b1','#4e909f'],
+    thunder:['#526585','#b6c4cd','#679fae','#538e9f','#40798a']
+};
+function paintPond(width, height, canvas=pond, weather='clear') {
   const pixel = Math.max(2, Math.min(4, Math.round(width / 420)));
-  const w = pond.width = Math.ceil(width / pixel);
-  const h = pond.height = Math.ceil(height / pixel);
-  const c = pond.getContext('2d');
+  const w = canvas.width = Math.ceil(width / pixel);
+  const h = canvas.height = Math.ceil(height / pixel);
+  const c = canvas.getContext('2d');
+  const palette=pondPalettes[weather];
   let seed = 2026;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   function rect(x,y,dx,dy,color) {
@@ -13,12 +19,14 @@ function paintPond(width, height) {
   }
   const bank = Math.round(h * .54);
   const sky = c.createLinearGradient(0,0,0,bank);
-  sky.addColorStop(0,'#c4e2dc'); sky.addColorStop(1,'#f0eed1');
+  sky.addColorStop(0,palette[0]); sky.addColorStop(1,palette[1]);
   c.fillStyle = sky; c.fillRect(0,0,w,bank);
   function cloud(x,y,size) {
     [[0,5,31,2],[4,3,23,3],[9,1,12,4],[12,0,6,3],[22,3,5,3],[-3,7,37,1]].forEach(([a,b,d,e])=>rect(x+a*size,y+b*size,d*size,e*size,'#faf8df'));
   }
-  cloud(w*.10,h*.23,1); cloud(w*.42,h*.16,.72); cloud(w*.71,h*.235,1.18); cloud(w*.92,h*.14,.65);
+  if (weather==='clear') {
+    cloud(w*.10,h*.23,1); cloud(w*.42,h*.16,.72); cloud(w*.71,h*.235,1.18); cloud(w*.92,h*.14,.65);
+  }
   // Layered distant banks use quantized heights and a few flat runs along each ridge.
   for (let x=0; x<w; x+=3) {
     const t=x/w;
@@ -40,7 +48,7 @@ function paintPond(width, height) {
   }
   rect(0,bank-2,w,2,'#a5b67f');
   const water = c.createLinearGradient(0,bank,0,h);
-  water.addColorStop(0,'#a8d2c3'); water.addColorStop(.3,'#96c7b9'); water.addColorStop(1,'#76b0a5');
+  water.addColorStop(0,palette[2]); water.addColorStop(.3,palette[3]); water.addColorStop(1,palette[4]);
   c.fillStyle=water; c.fillRect(0,bank,w,h-bank);
   for(let i=0;i<w*.78;i++) {
     const t=random(), x=random()*w, y=bank+(h-bank)*t*t;

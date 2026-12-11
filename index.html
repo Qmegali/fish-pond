@@ -7,14 +7,15 @@
   <title>Fish Pond</title>
   <style>
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; }
+    html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
     body { color: #253f37; font-family: "Courier New", monospace; }
-    main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: manipulation; user-select: none; }
+    main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: pinch-zoom; user-select: none; }
     canvas { display: block; image-rendering: pixelated; }
     #pond, #school { position: absolute; inset: 0; width: 100%; height: 100%; }
     #school.can-catch { cursor: pointer; }
     #hitboxes { position: absolute; inset: 0; pointer-events: none; opacity: .4; }
     #hitboxes[hidden] { display: none; }
+    #frame-rate { position:absolute; z-index:4; bottom:max(.55rem,env(safe-area-inset-bottom)); left:.6rem; padding:.2rem .35rem; font:12px/1.3 monospace; color:#25453c; background:#faf9efed; pointer-events:none; }
     #live-stats { position: absolute; z-index: 2; left: .6rem; bottom: .6rem;
       max-width: calc(100% - 1.2rem); padding: .45rem .65rem; margin: 0;
       white-space: pre-wrap; pointer-events: none;
@@ -34,12 +35,55 @@
       letter-spacing: -.055em;
       pointer-events: none;
     }
-    #count { pointer-events: auto; touch-action: manipulation; }
-    #gold-count, #rainbow-count, #cloud-count {
-      color: #785e09;
+    #count { pointer-events: auto; touch-action: manipulation; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; cursor: default; }
+    #gold-count, #rainbow-count, #cloud-count, #flying-count {
       font-size: clamp(1.125rem, 2.5vw, 1.75rem);
       letter-spacing: -.035em;
     }
+    #flying-count { color: #456782; text-shadow: -1px 1px #fff7d4, -2px 2px #adc8d2; }
+    #rain-count, #lightning-count { font-size: clamp(1.125rem,2.5vw,1.75rem); letter-spacing: -.035em; }
+    #rain-count { color: #1b6179; background: linear-gradient(#20677e 35%,#44899f 50%,#135871 65%);
+      background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 1px #c4eceb); }
+    #lightning-count { color: #fff5a5; -webkit-text-stroke: .08em #775823; paint-order: stroke fill;
+      text-shadow: 1px 2px #66507d, 0 0 .15em #fffde5, 0 0 .35em #ffe778, 0 0 .65em #ffdc68; }
+    #overcast, #weather-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #overcast { opacity: 0; }
+    #front-cloud { position: absolute; top: 0; left: 0; }
+    #front-cloud[hidden] { display: none; }
+    #weather-sky, #fine-effects { image-rendering: auto; }
+    #fine-effects { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #pause { position: absolute; z-index: 4; top: max(.5rem,env(safe-area-inset-top)); left: max(.5rem,env(safe-area-inset-left));
+      width: 44px; height: 44px; display: grid; place-items: center; padding: 0; cursor: pointer; }
+    #pause, #debug { background: #f3f1dc; color: #253f37; border: 2px solid #49675b; border-radius: 5px; box-shadow: 0 4px 0 #49675b; }
+    #pause { -webkit-tap-highlight-color: transparent; }
+    #pause[hidden] { display:none; }
+    #pause:active { transform: translateY(2px); box-shadow: 0 2px 0 #49675b; }
+    #pause::before { content: ''; width: 12px; height: 16px; border-inline: 4px solid; box-sizing: border-box; }
+    #pause.resume::before { width: 0; height: 0; border: solid transparent; border-width: 9px 0 9px 14px; border-left-color: currentColor; }
+    #storm-targets { position: absolute; inset: 0; pointer-events: none; }
+    .bolt { position: absolute; inset: 0; width: 100%; height: 100%; background: none; border: 0; padding: 0; pointer-events: none; }
+    .bolt svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 3px #fffddd) drop-shadow(0 0 10px #eed49b); }
+    .bolt path { fill: none; stroke-linejoin: miter; stroke-miterlimit: 3; }
+    .bolt-corona { stroke: #fff5c5; stroke-width: 23; opacity: .74; pointer-events: none; }
+    .bolt-forks { stroke: #fffce0; stroke-width: 2; pointer-events: none; }
+    .bolt-tip { fill: #fff9cf; pointer-events: none; }
+    .bolt-flash-tip { fill: white; pointer-events: none; }
+    .bolt-core { stroke: #fff7c2; stroke-width: 9; pointer-events: none; }
+    .bolt-hit { stroke: transparent; stroke-width: 7; pointer-events: stroke; cursor: pointer; }
+    .bolt-filament { stroke: white; stroke-width: 3; pointer-events: none; }
+    .bolt.charged::before { content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse 17% 9% at var(--impact-x) var(--impact-y),#ffffe14d,transparent); }
+    .bolt.charged svg { filter: drop-shadow(0 0 4px #fffddd) drop-shadow(0 0 11px #eed49b); }
+    .bolt.charged .bolt-corona { stroke-width: 26; stroke: #fff7d1; }
+    .bolt-surge { stroke: #fffff2; stroke-width: 7; pointer-events: none; }
+    .bolt.charged .bolt-core { stroke-width: 14; }
+    .bolt.charged .bolt-filament { stroke-width: 7; }
+    .bolt-flash { stroke: white; pointer-events: none; stroke-linejoin: bevel; filter: drop-shadow(0 0 5px white) drop-shadow(0 0 14px #fff8a9) drop-shadow(0 0 24px #ffe6a0); }
+    #storm-flash { position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0;
+      background-color: #fffefa;
+      background-image: radial-gradient(ellipse at var(--sky-x,50%) 0%,white,transparent 65%),
+        radial-gradient(ellipse at var(--water-x,50%) var(--water-y,80%),#fffbe7,transparent 50%); }
+    .bolt .strike { pointer-events: visiblePainted; cursor: pointer; }
     #cloud-count {
       color: #fffefa;
       font-weight: 400;
@@ -47,11 +91,13 @@
       paint-order: stroke fill;
       text-shadow: 0 .05em .09em rgb(76 101 117 / 42%);
     }
+    #gold-count { color: #786506; }
     #rainbow-count {
-      background: linear-gradient(90deg,#a73050,#9b4c18,#826400,#317539,#126d80,#4b50a4,#873f96);
-      background-clip: text; color: transparent;
+      background: linear-gradient(90deg,#b43657,#a7531c,#906e05,#367f40,#17798c,#5459b0,#9346a1);
+      background-clip: text; color: transparent; filter:saturate(1.2);
     }
     .fish { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: var(--sprite); height: var(--sprite); background: transparent; padding: 0; border: 0; pointer-events: none; -webkit-tap-highlight-color: transparent; }
+    .fish-art { display:grid; place-items:center; position:relative; width:100%; height:100%; pointer-events:none; will-change:transform; }
     .fish:focus-visible { outline: 3px dashed #304d44; }
     .fish.golden img { filter: grayscale(1) sepia(1) saturate(4.5) brightness(1.12); }
     .fish.golden::before, .fish.golden::after {
@@ -68,30 +114,29 @@
     .fish.golden::before { left: 3%; top: 4%; }
     .fish.golden::after { right: -2%; bottom: 14%; width: 14%; animation-delay: -480ms; }
     @keyframes twinkle { from { opacity: .55; transform: scale(.7); } to { opacity: 1; transform: scale(1.12); } }
-    @media (prefers-reduced-motion: reduce) { .fish.golden::before, .fish.golden::after { animation: none; } }
-    .fish img, .fish.rainbow::after, .cloud-icon {
-      transform: var(--facing);
+    .fish img, .fish.rainbow .fish-art::after, .cloud-icon {
       display: block;
       width: var(--sprite);
       height: var(--sprite);
       pointer-events: auto;
       cursor: inherit;
     }
-    .fish img, .fish.rainbow::after {
+    .fish img, .fish.rainbow .fish-art::after {
       /* Clip the white matte from the supplied emoji along its silhouette. */
-      clip-path: polygon(35.2% 14.8%, 37.9% 14.8%, 39.8% 16.0%, 42.6% 16.0%, 50.8% 18.4%, 57.0% 21.5%, 58.6% 21.5%, 68.0% 27.3%, 73.8% 32.8%, 76.6% 36.7%, 79.7% 43.4%, 79.3% 44.5%, 78.1% 44.5%, 78.5% 45.3%, 85.2% 43.0%, 89.1% 40.2%, 94.1% 34.4%, 95.3% 34.4%, 95.7% 36.3%, 94.1% 46.9%, 94.1% 66.0%, 95.3% 75.4%, 93.4% 75.0%, 83.2% 67.2%, 78.9% 65.2%, 77.0% 65.2%, 77.0% 66.0%, 73.4% 68.4%, 75.4% 75.4%, 70.7% 75.4%, 66.8% 73.8%, 65.2% 73.8%, 62.9% 75.4%, 63.7% 80.5%, 65.6% 84.0%, 65.6% 85.2%, 64.1% 85.5%, 54.7% 83.6%, 49.2% 80.1%, 39.1% 80.5%, 27.7% 78.5%, 19.9% 75.0%, 12.5% 69.1%, 8.2% 62.9%, 7.8% 57.8%, 8.6% 57.0%, 10.9% 57.0%, 18.8% 60.2%, 16.4% 59.0%, 10.9% 55.9%, 6.0% 53.5%, 4.7% 52.3%, 5.1% 49.6%, 6.6% 45.3%, 9.4% 40.6%, 12.9% 35.9%, 16.8% 32.4%, 22.3% 28.9%, 27.3% 26.6%, 29.3% 23.0%, 31.6% 19.5%);
+      clip-path: url(#emoji-clip);
     }
-    .fish.rainbow::after {
+    .fish.rainbow .fish-art::after {
       content: ""; position: absolute; inset: 0; pointer-events: none;
       background: linear-gradient(115deg,#ff526d 10%,#ffae42 27%,#ffed56 39%,#5bd67b 51%,#4acbed 62%,#7378ff 73%,#da66ee 85%),url('fish.png') center/100% 100%;
       background-blend-mode: color;
     }
     .cloud-icon { pointer-events: none; }
     .cloud-icon use { pointer-events: visiblePainted; }
+    .wing-icon { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .wing-icon use { pointer-events: visiblePainted; }
     #debug {
-      color: #253f37; background: #f3f1dc; border: 2px solid #49675b;
-      border-radius: 5px; padding: .8rem; width: min(37rem, calc(100% - 1rem));
-      max-height: calc(100% - 2rem); overflow: auto; box-shadow: 0 4px 0 #49675b;
+      padding: .8rem; width: min(37rem, calc(100% - 1rem));
+      max-height: calc(100% - 2rem); overflow: auto; overscroll-behavior: contain;
     }
     #debug::backdrop { background: rgb(35 58 52 / 30%); }
     #debug header, #debug label, .debug-actions { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
@@ -100,12 +145,20 @@
     #debug legend { font-weight: bold; padding: 0; }
     #debug details { margin-top: .4rem; }
     #debug summary { cursor: pointer; }
+    #effect-controls { display:flex; flex-wrap:wrap; gap:.35rem; margin:.4rem 0; }
+    #effect-pane iframe { display:block; width:100%; height:clamp(10rem,30vh,16rem); border:0; border-radius:3px; }
+    .demo-pond #pause, .demo-pond .scores { display:none; }
+    .demo-pond.confetti-demo .scores { display:grid; }
     #debug label { margin-top: .25rem; font-size: .875rem; }
     #debug input, #debug select, #debug button { font: inherit; color: inherit; border: 1px solid #668476; border-radius: 3px; background: #fffdf0; padding: .2rem .35rem; }
     #debug input { width: 6rem; text-align: right; }
     #debug input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: #49675b; }
+    #travel-speeds label:has(input[type="range"]) { display:grid; grid-template-columns:8em minmax(3rem,1fr) 4ch; }
+    #travel-speeds input[type="range"] { width:100%; padding:0; accent-color:#507667; }
+    #travel-speeds output { text-align:right; font-variant-numeric:tabular-nums; }
     #debug button { cursor: pointer; }
-    #debug :focus-visible { outline: 2px solid #365e50; outline-offset: 2px; }
+    #debug :focus-visible, #pause:focus-visible { outline: 2px solid #365e50; outline-offset: 2px; }
+    main:has(#frame-rate:not([hidden])) #live-stats { bottom:2.5rem; }
     #spawn-window, #debug-status { display: block; font-size: .875rem; margin-top: .8rem; }
     #debug-status:empty { display: none; }
     #debug .stage-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; margin: .4rem 0; }
@@ -114,7 +167,7 @@
     #stage-bound button:first-child { border-radius: 4px 0 0 4px; }
     #stage-bound button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
     #debug button[aria-pressed="true"] { background: #3e6053; border-color: #3e6053; color: white; }
-    #debug fieldset.counts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .4rem; }
+    #debug fieldset.counts { display: grid; grid-template-columns: repeat(auto-fit,minmax(4rem,1fr)); gap: .4rem; }
     #debug .counts label { display: grid; gap: .12rem; justify-content: stretch; }
     #debug .counts label input { width: 100%; min-width: 0; }
     #interval-preview figure { margin: .5rem 0; font-size: .82rem; }
@@ -128,6 +181,8 @@
     .tuning-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .84rem; }
     .tuning-table th, .tuning-table td { text-align: right; padding: .2rem; border-bottom: 1px solid #c6d1ba; }
     .tuning-table th:first-child { width: 32%; text-align: left; }
+    .chance-table th:first-child { width: 25%; }
+    .tuning-table th small { display: block; font-weight: normal; }
     #debug .tuning-table input { width: 100%; min-width: 0; }
     #debug .tuning-table input[readonly] { background: transparent; border-color: transparent; font-weight: bold; }
     @media (min-width: 560px) {
@@ -143,6 +198,8 @@
       padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none;
     }
     #basket canvas { width: 100%; height: 100%; }
+    #school { --cloud-tint: url(#cloud-live-tint); }
+    #basket-droplets { position: absolute; inset: 0; pointer-events: none; }
     #basket.held { right: auto; bottom: auto; cursor: grabbing; }
     .debug-actions { flex-wrap: wrap; border-top: 1px solid #b5c4b1; padding-top: 1rem; margin-top: 1rem; }
   </style>
@@ -151,66 +208,162 @@
   <main aria-label="Fish Pond game">
     <svg width="0" height="0" aria-hidden="true" style="position:absolute">
       <defs>
+        <path id="emoji-outline" d="M35.2 14.8 L37.9 14.8 L39.8 16.0 L42.6 16.0 L50.8 18.4 L57.0 21.5 L58.6 21.5 L68.0 27.3 L73.8 32.8 L76.6 36.7 L79.7 43.4 L79.3 44.5 L78.1 44.5 L78.5 45.3 L85.2 43.0 L89.1 40.2 L94.1 34.4 L95.3 34.4 L95.7 36.3 L94.1 46.9 L94.1 66.0 L95.3 75.4 L93.4 75.0 L83.2 67.2 L78.9 65.2 L77.0 65.2 L77.0 66.0 L73.4 68.4 L75.4 75.4 L70.7 75.4 L66.8 73.8 L65.2 73.8 L62.9 75.4 L63.7 80.5 L65.6 84.0 L65.6 85.2 L64.1 85.5 L54.7 83.6 L49.2 80.1 L39.1 80.5 L27.7 78.5 L19.9 75.0 L12.5 69.1 L8.2 62.9 L7.8 57.8 L8.6 57.0 L10.9 57.0 L18.8 60.2 L16.4 59.0 L10.9 55.9 L6.0 53.5 L4.7 52.3 L5.1 49.6 L6.6 45.3 L9.4 40.6 L12.9 35.9 L16.8 32.4 L22.3 28.9 L27.3 26.6 L29.3 23.0 L31.6 19.5 Z"/>
+        <clipPath id="emoji-clip" clipPathUnits="objectBoundingBox"><use href="#emoji-outline" transform="scale(.01)"/></clipPath>
+        <clipPath id="fish-material"><use href="#emoji-outline"/></clipPath>
+        <g id="rain-art" clip-path="url(#fish-material)">
+          <use href="#emoji-outline" fill="var(--water-1)"/>
+          <!-- Opaque cel colors follow the cheek, fin and tail of the pond emoji. -->
+          <path d="M6 45 Q23 19 53 29 Q67 32 79 47 Q64 38 54 41 Q32 48 19 46Z" fill="var(--water-2)"/>
+          <path d="M28 26 Q43 18 67 34 Q58 22 36 14Z M77 49 Q90 44 96 34 L94 52 Q87 47 79 55Z" fill="var(--water-0)"/>
+          <path d="M7 60 Q22 74 42 68 C56 64 64 53 78 55 Q86 56 96 67 L96 84 L48 91 12 77Z" fill="var(--water-0)"/>
+          <path d="M8 55 Q16 33 34 32 Q47 45 35 65 Q24 71 10 63 L18 61Z" fill="var(--water-2)"/>
+          <g fill="none" stroke-linecap="round">
+            <path d="M36 34 Q45 48 37 61" stroke="var(--water-0)" stroke-width="2.4"/>
+            <path d="M43 60 C49 61 54 57 60 54 S69 50 74 52" stroke="var(--water-3)" stroke-width="2.7"/>
+            <path d="M14 44 Q18 37 25 35 M47 30 Q51 29 55 31" stroke="var(--water-3)" stroke-width="3.5"/>
+          </g>
+          <use href="#emoji-outline" fill="none" stroke="var(--water-0)" stroke-width="3"/>
+          <circle cx="24" cy="46" r="4.5" fill="var(--water-0)"/><circle cx="22.8" cy="44.7" r="1.6" fill="var(--water-3)"/>
+        </g>
+        <g id="lightning-fish-art" clip-path="url(#fish-material)">
+          <use href="#emoji-outline" fill="#ffdf65" stroke="#fff3a5" stroke-width="3"/>
+          <path d="M31 15 91 29 56 42 70 44 31 68 49 48 36 47 60 33 27 35Z" fill="#fffef3"/>
+          <path d="M8 63 33 71 55 64 50 71 80 54 94 48 96 79 39 90Z" fill="#f4b830"/>
+          <path d="M76 50 96 38 90 49 96 49 80 62Z" fill="#fff18a"/>
+          <circle cx="24" cy="46" r="4.5" fill="#ab803b"/><circle cx="23" cy="44.5" r="1.5" fill="#fffade"/>
+        </g>
+        <linearGradient id="wing-plumage" x2=".45" y2="1">
+          <stop offset=".15" stop-color="#fffef7"/>
+          <stop offset=".62" stop-color="#ecf3f8"/>
+          <stop offset="1" stop-color="#aecbdf"/>
+        </linearGradient>
+        <g id="flying-wings-art" stroke-linejoin="round" stroke-linecap="round">
+          <path id="wing-outline" fill="url(#wing-plumage)" stroke="#67869e" stroke-width="1.7"
+            d="M43 48 C41 40 47 33 55 28 C64 22 71 13 75 3 C79 10 76 21 69 29
+               Q81 21 85 11 C87 20 81 32 72 38 Q83 34 90 25 C88 37 79 45 67 48
+               Q77 48 81 44 C77 52 64 58 54 55 Q45 56 43 48 Z"/>
+          <path fill="none" stroke="#96b4c8" stroke-width="1.7"
+            d="M52 44 Q64 38 72 25 M55 48 Q69 45 78 37"/>
+          <path fill="#fffdf6" stroke="#bad0dd" stroke-width="1.4"
+            d="M45 47 Q44 39 52 34 Q58 31 62 25 Q62 33 56 38 Q62 36 66 31
+               Q65 39 57 44 Q62 43 65 40 Q61 49 51 51 Q47 52 45 47 Z"/>
+        </g>
         <linearGradient id="cloud-light" x1=".3" y1="0" x2=".62" y2="1">
-          <stop stop-color="#fffef9"/>
-          <stop offset=".46" stop-color="#f8fafb"/>
-          <stop offset=".78" stop-color="#e3edf2"/>
-          <stop offset="1" stop-color="#c6d8e3"/>
+          <stop stop-color="#fffefa"/>
+          <stop offset=".46" stop-color="#f5f9fa"/>
+          <stop offset=".78" stop-color="#d8e6ed"/>
+          <stop offset="1" stop-color="#bacdd8"/>
         </linearGradient>
         <radialGradient id="cloud-billow" cx=".39" cy=".28" r=".72">
           <stop offset=".12" stop-color="#fffefa"/>
-          <stop offset=".58" stop-color="#f5f9fb"/>
-          <stop offset=".84" stop-color="#d6e5ee" stop-opacity=".66"/>
-          <stop offset="1" stop-color="#d6e5ee" stop-opacity="0"/>
+          <stop offset=".58" stop-color="#f5f9fa"/>
+          <stop offset=".84" stop-color="#d8e6ed" stop-opacity=".66"/>
+          <stop offset="1" stop-color="#d8e6ed" stop-opacity="0"/>
         </radialGradient>
         <radialGradient id="cloud-dimple">
-          <stop stop-color="#b8cbd6"/>
-          <stop offset=".55" stop-color="#d4e1e9"/>
-          <stop offset="1" stop-color="#f8fafb" stop-opacity="0"/>
+          <stop stop-color="#bacdd8"/>
+          <stop offset=".55" stop-color="#d8e6ed"/>
+          <stop offset="1" stop-color="#f5f9fa" stop-opacity="0"/>
         </radialGradient>
         <path id="cloud-outline" d="M 6 46
-          C 5 40 11 35 17 36 C 16 29 23 24 30 27
-          C 33 23 33 14 38 12 C 42 10 46 15 48 15
-          C 55 15 60 21 62 29
-          C 59 23 65 29 65 34 C 73 32 78 39 76 44
-          C 80 44 82 40 84 36 C 86 30 94 30 94 37
-          C 100 39 98 46 93 48 C 91 49 89 50 90 52
-          C 97 53 99 60 94 63 C 95 69 88 72 84 67
-          C 81 67 79 63 79 60 C 76 58 74 57 72 58
-          C 72 65 66 69 61 67 C 62 74 56 79 50 75
-          C 47 80 39 78 38 73 C 30 77 23 73 22 69
+          C 5 41 11 35 17 34 C 19 30 24 27 29 26
+          C 32 22 34 17 36 15 C 40 15.5 46 18 50 19
+          C 56 20 62 25 66 29 C 71 32 75 38 77 43
+          C 80 44 82 40 85 36 C 90 29 96 31 96 38
+          C 97 45 91 48 91 51 C 91 54 97 56 96 62
+          C 96 69 90 71 85 67 C 82 65 80 62 79 60
+          Q 77 58 74 62 Q 73 64 73.7 66
+          Q 74.7 68 75 68.7 Q 69.5 69.1 65 66.9
+          Q 63.5 68.4 62.8 69 Q 63 72.7 65.3 76.7
+          Q 66.2 78.2 64.4 77.8 Q 55.4 77.1 49.3 72.8
+          Q 44 74.2 39 73 Q 35 74 30 71.7 Q 26 72 22 69
           C 15 70 9 65 8 60 C 7 57 10 56 13 57
           Q 16 58 19 59 Q 15 55 7 53 C 2 52 3 49 6 46 Z"/>
         <clipPath id="cloud-contour"><use href="#cloud-outline"/></clipPath>
-        <g id="cloud-fish-art">
-          <use href="#cloud-outline" fill="url(#cloud-light)"/>
-          <g clip-path="url(#cloud-contour)" fill="url(#cloud-billow)">
-            <ellipse cx="89" cy="40" rx="9" ry="10"/>
-            <ellipse cx="87" cy="60" rx="9" ry="9"/>
-            <ellipse cx="62" cy="48" rx="16" ry="14"/>
-            <ellipse cx="46" cy="64" rx="18" ry="13"/>
-            <ellipse cx="22" cy="52" rx="19" ry="17"/>
-            <ellipse cx="44" cy="22" rx="17" ry="11"/>
-            <ellipse cx="39" cy="34" rx="13" ry="13"/>
-            <ellipse cx="45" cy="46" rx="21" ry="16"/>
-            <ellipse cx="18" cy="45" rx="4.4" ry="3.1" fill="url(#cloud-dimple)"/>
+        <g id="cloud-billows" fill="url(#cloud-billow)">
+          <ellipse cx="89" cy="40" rx="9" ry="10"/>
+          <ellipse cx="87" cy="60" rx="9" ry="9"/>
+          <ellipse cx="62" cy="48" rx="16" ry="14"/>
+          <ellipse cx="46" cy="64" rx="18" ry="13"/>
+          <ellipse cx="22" cy="52" rx="19" ry="17"/>
+          <ellipse cx="44" cy="22" rx="17" ry="11"/>
+          <ellipse cx="39" cy="34" rx="13" ry="13"/>
+          <ellipse cx="45" cy="46" rx="21" ry="16"/>
+        </g>
+        <!-- Tint the eye and billows together to preserve their soft shading. -->
+        <filter id="cloud-rain-tint" color-interpolation-filters="sRGB">
+          <feComponentTransfer>
+            <feFuncR type="linear" slope=".83" intercept="-.025"/>
+            <feFuncG type="linear" slope=".88" intercept="-.024"/>
+            <feFuncB type="linear" slope=".90" intercept="-.021"/>
+          </feComponentTransfer>
+        </filter>
+        <filter id="cloud-thunder-tint" color-interpolation-filters="sRGB">
+          <feComponentTransfer>
+            <feFuncR type="linear" slope=".72" intercept="-.048"/>
+            <feFuncG type="linear" slope=".78" intercept="-.052"/>
+            <feFuncB type="linear" slope=".83" intercept="-.050"/>
+          </feComponentTransfer>
+        </filter>
+        <filter id="cloud-live-tint" color-interpolation-filters="sRGB"><feColorMatrix type="matrix"/></filter>
+        <filter id="cloud-edge-soften"><feGaussianBlur stdDeviation="1.2"/></filter>
+        <linearGradient id="cloud-face-shade" x1=".15" y1=".28" x2=".65" y2=".82">
+          <stop stop-color="#6b8798" stop-opacity=".19"/>
+          <stop offset=".5" stop-color="#6b8798" stop-opacity=".12"/>
+          <stop offset="1" stop-color="#6b8798" stop-opacity="0"/>
+        </linearGradient>
+        <g id="cloud-fish-art" transform="matrix(1 0 0 1.125 0 -1.875)">
+          <g filter="var(--cloud-tint,none)">
+            <use href="#cloud-outline" fill="url(#cloud-light)"/>
+            <g clip-path="url(#cloud-contour)">
+              <use href="#cloud-billows"/>
+              <path d="M49.3 72.8 Q57 72 62.8 69 Q63 73 65.6 77.9 Q56 77.6 49.3 72.8Z
+                       M65 66.9 Q70.3 64.9 73.6 61.8 Q73 65.1 75 68.8 Q69 69 65 66.9Z"
+                    fill="#8ba9ba" opacity=".30"/>
+              <circle cx="24.5" cy="45.5" r="5.5" fill="url(#cloud-dimple)"/>
+            </g>
+          </g>
+          <g clip-path="url(#cloud-contour)">
+            <path d="M5 47 Q1 52 7 53 Q15 55 19 59 Q15 58 12 57 Q8 55.5 8 60"
+                  fill="none" stroke="#6b8798" stroke-width="2.2" stroke-linecap="round" opacity=".36"/>
+            <use href="#cloud-outline" fill="none" stroke="#6b8798" stroke-width="3.4"
+                 opacity=".22" filter="url(#cloud-edge-soften)"/>
+            <use href="#cloud-outline" fill="none" stroke="url(#cloud-face-shade)" stroke-width="4"
+                 filter="url(#cloud-edge-soften)"/>
           </g>
         </g>
       </defs>
     </svg>
     <template id="cloud-sprite"><svg class="cloud-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#cloud-fish-art"/></svg></template>
+    <template id="flying-wings"><svg class="wing-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#flying-wings-art"/></svg></template>
     <canvas id="pond" aria-hidden="true"></canvas>
+    <canvas id="overcast" aria-hidden="true"></canvas>
+    <canvas id="weather-sky" aria-hidden="true"></canvas>
+    <template id="rain-sprite"><svg class="cloud-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#rain-art"/></svg></template>
+    <template id="lightning-sprite"><button type="button" class="bolt" aria-label="Catch lightning fish">
+      <svg aria-hidden="true" preserveAspectRatio="none"></svg></button></template>
     <div class="scores">
       <output id="count" aria-label="Fish caught" aria-live="polite" aria-atomic="true">0 fish</output>
       <output id="gold-count" aria-label="Golden fish caught" aria-live="polite" aria-atomic="true" hidden>0 golden fish</output>
       <output id="rainbow-count" aria-label="Rainbow fish caught" aria-live="polite" aria-atomic="true" hidden>0 rainbow fish</output>
       <output id="cloud-count" aria-label="Cloud fish caught" aria-live="polite" aria-atomic="true" hidden>0 cloud fish</output>
+      <output id="flying-count" aria-label="Flying fish caught" aria-live="polite" aria-atomic="true" hidden>0 flying fish</output>
+      <output id="rain-count" aria-label="Rain fish caught" aria-live="polite" hidden>0 rain fish</output>
+      <output id="lightning-count" aria-label="Lightning fish caught" aria-live="polite" hidden>0 lightning fish</output>
     </div>
     <div id="school" aria-label="Jumping fish"></div>
+    <canvas id="fine-effects" aria-hidden="true"></canvas>
+    <div id="storm-targets"></div>
+    <div id="storm-flash" aria-hidden="true"></div>
+    <button id="pause" hidden disabled type="button" aria-label="Pause game" aria-keyshortcuts="P" title="Pause game (P)"></button>
     <canvas id="hitboxes" aria-hidden="true" hidden></canvas>
+    <canvas id="front-cloud" aria-hidden="true" hidden></canvas>
+    <output id="frame-rate" hidden aria-live="off"></output>
     <pre id="live-stats" hidden aria-live="off"></pre>
     <button id="basket" type="button" aria-label="Hold fishing basket" aria-pressed="false" hidden>
       <canvas width="64" height="24" aria-hidden="true"></canvas>
+      <canvas id="basket-droplets" aria-hidden="true"></canvas>
     </button>
   </main>
   <dialog id="debug" aria-labelledby="debug-title">
@@ -218,18 +371,46 @@
       <h2 id="debug-title">Pond debug</h2>
       <button id="debug-close" type="button" autofocus>Close</button>
     </header>
+    <details id="travel-speeds"><summary>Travel speeds</summary>
+      <small>Window (width × height): <span id="pond-dimensions"></span></small>
+      <div id="dimension-controls">
+        <small>Reference pond: 393 × 641 CSS px</small>
+        <label>Height above 641 px <input id="height-above" data-travel-setting="heightResponseAbove" type="range" min="0" max="100"><output for="height-above"></output></label>
+        <label>Height below 641 px <input id="height-below" data-travel-setting="heightResponseBelow" type="range" min="0" max="100"><output for="height-below"></output></label>
+        <small>0% keeps vertical speed steady. 100% lets it rise and fall with height.</small>
+        <label>Width slowdown <input id="width-brake" data-travel-setting="widthSpeedBrake" type="range" min="0" max="100"><output for="width-brake"></output></label>
+        <small>Higher values slow the travel clock more as the pond widens.</small>
+        <label>Mouse speed <input id="mouse-speed" data-travel-setting="mouseSpeedPercent" type="range" min="25" max="200"><output for="mouse-speed"></output></label>
+        <label>Speed at 64 px <input id="largest-fish-speed" data-travel-setting="largestFishSpeedPercent" type="range" min="25" max="200"><output for="largest-fish-speed"></output></label>
+        <small>All inputs start at 100% size scaling for a 42 px fish.</small>
+      </div>
+      <small id="pond-travel-factor"></small>
+      <label>Show frame rate in pond <input id="show-frame-rate" type="checkbox"></label>
+      <label>Use original fish speed (100%) <input id="original-fish-speed" type="checkbox"></label>
+    </details>
+    <details id="effect-gallery"><summary>Effect previews</summary>
+      <label>Effect <select id="effect-choice"></select></label>
+      <div id="effect-controls">
+        <button type="button" id="effect-play">Play effect</button>
+        <button type="button" id="effect-all">Play all</button>
+        <button type="button" id="effect-stop" disabled>Stop</button>
+      </div>
+      <div id="effect-pane"></div>
+    </details>
     <fieldset class="counts"><legend>Catch counts</legend>
       <label>Normal <input type="number" id="debug-normal-count" min="0" step="1" required></label>
       <label>Golden <input type="number" id="debug-golden-count" min="0" step="1" required></label>
       <label>Rainbow <input type="number" id="debug-rainbow-count" min="0" step="1" required></label>
       <label>Cloud <input type="number" id="debug-cloud-count" min="0" step="1" required></label>
+      <label>Flying <input type="number" id="debug-flying-count" min="0" step="1" required></label>
+      <label>Rain <input type="number" id="debug-rain-count" min="0" step="1" required></label>
+      <label>Lightning <input type="number" id="debug-lightning-count" min="0" step="1" required></label>
     </fieldset>
     <fieldset>
       <legend>Spawn rate</legend>
       <label>Base minimum interval (ms) <input type="number" name="baseMinInterval" min="0" step="any" required></label>
       <label>Base maximum interval (ms) <input type="number" name="baseMaxInterval" min="0.01" step="any" required></label>
       <label>Starting extra roll (%) <input type="number" name="startingRollCredit" min="0" max="1000000" step="any" required></label>
-      <label>Starting fish per minute <output id="base-rate"></output></label>
       <label>Show live stats in corner <input type="checkbox" id="show-live-stats"></label>
       <details id="interval-preview"><summary>Roll interval visualizer</summary>
         <label>Preview phase <select id="preview-phase"><option value="live">Live lull phase</option><option value="1">Full bonus</option><option value="0">Full lull</option></select></label>
@@ -241,7 +422,7 @@
           <output id="roll-count"></output>
         </figure>
       </details>
-      <details open><summary>Interval reductions</summary>
+      <details><summary>Interval reductions</summary>
         <div class="stage-toolbar">
           <div id="stage-bound" role="group" aria-label="Interval to edit"><button type="button" data-bound="min">Minimum</button><button type="button" data-bound="max">Maximum</button></div>
           <output id="endgame-range" aria-live="polite"></output>
@@ -251,16 +432,6 @@
           <tbody></tbody>
         </table>
       </details>
-      <details><summary>Lulls</summary>
-        <label>Enable lulls <input type="checkbox" id="lulls-enabled"></label>
-        <label>Shortest start-to-start gap (s) <input name="lullSpacingMin" type="number" min="0.1" max="3600" step="any" required></label>
-        <label>Longest start-to-start gap (s) <input name="lullSpacingMax" type="number" min="0.1" max="3600" step="any" required></label>
-        <label>Fade bonus out (s) <input name="lullFadeOut" type="number" min="0.1" max="3600" step="any" required></label>
-        <label>Shortest hold (s) <input name="lullHoldMin" type="number" min="0.1" max="3600" step="any" required></label>
-        <label>Longest hold (s) <input name="lullHoldMax" type="number" min="0.1" max="3600" step="any" required></label>
-        <label>Fade bonus in (s) <input name="lullFadeIn" type="number" min="0.1" max="3600" step="any" required></label>
-        <button type="button" id="preview-lull">Start lull now</button>
-      </details>
       <details><summary>Extra rolls per fish</summary>
         <table id="bonus-table" class="tuning-table">
           <thead><tr><th scope="col">Fish</th><th scope="col"><button type="button" data-result="rate" title="Calculate Per catch (%)">Per catch (%)</button></th><th scope="col"><button type="button" data-result="cap" title="Calculate Cap (%)">Cap (%)</button></th><th scope="col"><button type="button" data-result="count" title="Calculate Catches">Catches</button></th></tr></thead>
@@ -268,31 +439,100 @@
         </table>
       </details>
     </fieldset>
-    <details><summary>Basket</summary>
+    <details><summary>Catch chances</summary>
+      <table class="tuning-table chance-table" aria-label="Rare fish catch chances">
+        <thead><tr><th scope="col">Setting</th>
+          <th scope="col">Golden<small>per normal catch</small></th>
+          <th scope="col">Rainbow<small>per golden catch</small></th>
+          <th scope="col">Cloud<small>per rainbow catch</small></th>
+          <th scope="col">Flying<small>per cloud catch</small></th>
+        </tr></thead>
+        <tbody>
+          <tr><th scope="row">Unlock after</th>
+            <td><input type="number" name="catchThreshold" aria-label="Golden unlock in normal catches" min="0" max="1000000" step="1" required></td>
+            <td><input type="number" name="rainbowThreshold" aria-label="Rainbow unlock in golden catches" min="0" max="1000000" step="1" required></td>
+            <td><input type="number" name="cloudThreshold" aria-label="Cloud unlock in rainbow catches" min="0" max="1000000" step="1" required></td>
+            <td><input type="number" name="flyingThreshold" aria-label="Flying unlock in cloud catches" min="0" max="1000000" step="1" required></td>
+          </tr>
+          <tr><th scope="row">At unlock (%)</th>
+            <td><input type="number" name="chanceBase" aria-label="Golden at unlock (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="rainbowBase" aria-label="Rainbow at unlock (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="cloudBase" aria-label="Cloud at unlock (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="flyingBase" aria-label="Flying at unlock (%)" min="0" max="100" step="any" required></td>
+          </tr>
+          <tr><th scope="row">Gain/catch (%)</th>
+            <td><input type="number" name="chanceStep" aria-label="Golden chance gain per normal catch (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="rainbowStep" aria-label="Rainbow chance gain per golden catch (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="cloudStep" aria-label="Cloud chance gain per rainbow catch (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="flyingStep" aria-label="Flying chance gain per cloud catch (%)" min="0" max="100" step="any" required></td>
+          </tr>
+          <tr><th scope="row">Cap (%)</th>
+            <td><input type="number" name="chanceCap" aria-label="Golden cap (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="rainbowCap" aria-label="Rainbow cap (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="cloudCap" aria-label="Cloud cap (%)" min="0" max="100" step="any" required></td>
+            <td><input type="number" name="flyingCap" aria-label="Flying cap (%)" min="0" max="100" step="any" required></td>
+          </tr>
+          <tr><th scope="row">Override (%)</th>
+            <td><input type="number" name="chanceOverride" aria-label="Golden override (%)" min="0" max="100" step="any" placeholder="Auto"></td>
+            <td><input type="number" name="rainbowChanceOverride" aria-label="Rainbow override (%)" min="0" max="100" step="any" placeholder="Auto"></td>
+            <td><input type="number" name="cloudChanceOverride" aria-label="Cloud override (%)" min="0" max="100" step="any" placeholder="Auto"></td>
+            <td><input type="number" name="flyingChanceOverride" aria-label="Flying override (%)" min="0" max="100" step="any" placeholder="Auto"></td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+    <details><summary>Lulls</summary>
+      <label>Enable lulls <input type="checkbox" id="lulls-enabled"></label>
+      <label>Shortest start-to-start gap (s) <input name="lullSpacingMin" type="number" min="0.1" max="3600" step="any" required></label>
+      <label>Longest start-to-start gap (s) <input name="lullSpacingMax" type="number" min="0.1" max="3600" step="any" required></label>
+      <label>Fade bonus out (s) <input name="lullFadeOut" type="number" min="0.1" max="3600" step="any" required></label>
+      <label>Shortest hold (s) <input name="lullHoldMin" type="number" min="0.1" max="3600" step="any" required></label>
+      <label>Longest hold (s) <input name="lullHoldMax" type="number" min="0.1" max="3600" step="any" required></label>
+      <label>Fade bonus in (s) <input name="lullFadeIn" type="number" min="0.1" max="3600" step="any" required></label>
+      <button type="button" id="preview-lull">Start lull now</button>
+    </details>
+    <details><summary>Storms</summary>
+      <label>Block rainbow fish during storms <input type="checkbox" data-storm-option="blockStormRainbows"></label>
+      <label>Spawn a rainbow fish 1 s after each storm <input type="checkbox" data-storm-option="postStormRainbow"></label>
+      <label>Flying catches to unlock <input name="stormFlyingThreshold" type="number" min="0" max="1000000" step="1" required></label>
+      <table class="tuning-table" aria-label="Weather rarity progression">
+        <thead><tr><th scope="col">Chance</th><th scope="col">Start %</th><th scope="col">Cap %</th><th scope="col">Catches to cap</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Storm per clear second<small>additional flying catches</small></th>
+            <td><input aria-label="Starting storm chance per second" name="stormChanceBase" type="number" min="0" max="100" step="any" required></td>
+            <td><input aria-label="Storm chance cap per second" name="stormChanceCap" type="number" min="0" max="100" step="any" required></td>
+            <td><input aria-label="Flying catches after unlock to storm cap" name="stormGrowthCatches" type="number" min="1" max="1000000" step="1" required></td></tr>
+          <tr><th scope="row">Thunder per storm<small>rain catches</small></th>
+            <td><input aria-label="Starting thunderstorm chance" name="thunderChanceBase" type="number" min="0" max="100" step="any" required></td>
+            <td><input aria-label="Thunderstorm chance cap" name="thunderChance" type="number" min="0" max="100" step="any" required></td>
+            <td><input aria-label="Rain catches to thunderstorm cap" name="thunderGrowthCatches" type="number" min="1" max="1000000" step="1" required></td></tr>
+        </tbody>
+      </table>
+      <label>Delay before first rain fish (s) <input name="rainStartDelay" type="number" min="0" max="3600" step="any" required></label>
+      <table class="tuning-table" aria-label="Storm ranges">
+        <thead><tr><th scope="col">Range</th><th scope="col">Min</th><th scope="col">Max</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Storm duration (s)</th><td><input aria-label="Storm duration (s), min" name="stormDurationMin" type="number" min="0.1" max="3600" step="any" required></td><td><input aria-label="Storm duration (s), max" name="stormDurationMax" type="number" min="0.1" max="3600" step="any" required></td></tr>
+          <tr><th scope="row">Rain wait (% of pond minimum)</th><td><input aria-label="Rain wait (% of pond minimum), min" name="rainIntervalMinPercent" type="number" min="0" max="1000" step="any" required></td><td><input aria-label="Rain wait (% of pond minimum), max" name="rainIntervalMaxPercent" type="number" min="0" max="1000" step="any" required></td></tr>
+          <tr><th scope="row">Rain fall time at mid-depth (s)</th><td><input aria-label="Mid-depth rain fall time (s), min" name="rainFlightMin" type="number" min="0.1" max="60" step="any" required></td><td><input aria-label="Mid-depth rain fall time (s), max" name="rainFlightMax" type="number" min="0.1" max="60" step="any" required></td></tr>
+          <tr><th scope="row">First strike delay (s)</th><td><input aria-label="First strike delay (s), min" name="firstStrikeMin" type="number" min="0.1" max="3600" step="any" required></td><td><input aria-label="First strike delay (s), max" name="firstStrikeMax" type="number" min="0.1" max="3600" step="any" required></td></tr>
+          <tr><th scope="row">Strike spacing (s)</th><td><input aria-label="Strike spacing (s), min" name="strikeSpacingMin" type="number" min="0.1" max="3600" step="any" required></td><td><input aria-label="Strike spacing (s), max" name="strikeSpacingMax" type="number" min="0.1" max="3600" step="any" required></td></tr>
+          <tr><th scope="row">Strike depth (% of screen)</th><td><input aria-label="Strike depth (% of screen), min" name="strikeDepthMin" type="number" min="0" max="100" step="any" required></td><td><input aria-label="Strike depth (% of screen), max" name="strikeDepthMax" type="number" min="0" max="100" step="any" required></td></tr>
+        </tbody>
+      </table>
+      <label>Bolt at full brightness (ms) <input name="strikeDuration" type="number" min="1" max="10000" step="1" required></label>
+      <label>Bolt travel (ms) <input name="strikeTravel" type="number" min="1" max="10000" step="1" required></label>
+      <label>Screen flash brightness (%) <input name="screenFlashPercent" type="number" min="0" max="100" step="any" required></label>
+      <label>Bolt flash brightness (%) <input name="boltFlashPercent" type="number" min="0" max="100" step="any" required></label>
+      <label>Lightning catch brightness (%) <input name="catchFlashPercent" type="number" min="0" max="100" step="any" required></label>
+      <label>Catchable afterglow (ms) <input name="strikeFade" type="number" min="1" max="10000" step="1" required></label>
+      <button type="button" data-preview-weather="rain">Preview rainstorm</button>
+      <button type="button" data-preview-weather="thunder">Preview thunderstorm</button>
+    </details>
+    <details><summary>Unlocks</summary>
+      <label>Golden catches to unlock pause <input type="number" name="pauseGoldenThreshold" min="0" max="1000000" step="1" required></label>
       <label>Enable basket <input type="checkbox" id="basket-enabled"></label>
-      <label>Rainbow catches to unlock <input type="number" name="basketRainbowThreshold" min="0" max="1000000" step="1" required></label>
-      <label>Use basket catch effects <input type="checkbox" id="basket-catch-effects" checked></label>
-    </details>
-    <details><summary>Golden chance</summary>
-      <label>Normal catches to unlock <input type="number" name="catchThreshold" min="0" max="1000000" step="1" required></label>
-      <label>Chance at unlock (%) <input type="number" name="chanceBase" min="0" max="100" step="any" required></label>
-      <label>Permanent gain per normal catch (%) <input type="number" name="chanceStep" min="0" max="100" step="any" required></label>
-      <label>Permanent chance cap (%) <input type="number" name="chanceCap" min="0" max="100" step="any" required></label>
-      <label>Fixed chance override (%) <input type="number" name="chanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
-    </details>
-    <details><summary>Rainbow chance</summary>
-      <label>Golden catches to unlock <input type="number" name="rainbowThreshold" min="0" max="1000000" step="1" required></label>
-      <label>Chance at unlock (%) <input type="number" name="rainbowBase" min="0" max="100" step="any" required></label>
-      <label>Permanent gain per golden catch (%) <input type="number" name="rainbowStep" min="0" max="100" step="any" required></label>
-      <label>Permanent chance cap (%) <input type="number" name="rainbowCap" min="0" max="100" step="any" required></label>
-      <label>Fixed chance override (%) <input type="number" name="rainbowChanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
-    </details>
-    <details><summary>Cloud chance</summary>
-      <label>Rainbow catches to unlock <input type="number" name="cloudThreshold" min="0" max="1000000" step="1" required></label>
-      <label>Chance at unlock (%) <input type="number" name="cloudBase" min="0" max="100" step="any" required></label>
-      <label>Permanent gain per rainbow catch (%) <input type="number" name="cloudStep" min="0" max="100" step="any" required></label>
-      <label>Permanent chance cap (%) <input type="number" name="cloudCap" min="0" max="100" step="any" required></label>
-      <label>Fixed chance override (%) <input type="number" name="cloudChanceOverride" min="0" max="100" step="any" placeholder="Auto"></label>
+      <label>Rain catches to unlock basket <input type="number" name="basketRainThreshold" min="0" max="1000000" step="1" required></label>
     </details>
     <details><summary>Catch hitboxes</summary>
       <label>Show hitboxes (teal: mouse/pen, amber: touch) <input type="checkbox" id="show-hitboxes"></label>
@@ -301,6 +541,7 @@
     </details>
     <output id="spawn-window" aria-live="off"></output>
     <div class="debug-actions">
+      <button id="export-balance" type="button">Export release settings</button>
       <button id="debug-defaults" type="button">Restore defaults</button>
       <button id="reset-counters" type="button">Reset counters</button>
     </div>
@@ -311,8 +552,11 @@
   <script src="balance.js"></script>
   <script src="progress.js"></script>
   <script src="spawning.js"></script>
+  <script src="weather.js"></script>
+  <script src="weather-effects.js"></script>
   <script src="game.js"></script>
   <script src="interval-preview.js"></script>
   <script src="debug.js"></script>
+  <script src="effect-preview.js"></script>
 </body>
 </html>

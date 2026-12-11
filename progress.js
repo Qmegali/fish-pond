@@ -1,8 +1,9 @@
 // A GitHub Pages account can have several games on the same origin.
 const progressKey = 'fish-pond:v1:' + new URL('.',location.href).pathname;
-const emptyProgress = Object.freeze({normal:0,golden:0,rainbow:0,cloud:0});
+const emptyProgress = Object.freeze({normal:0,golden:0,rainbow:0,cloud:0,flying:0,rain:0,lightning:0});
 let sessionProgress = {...emptyProgress};
-let storageAvailable = true;
+const effectDemo=window.parent!==window && new URLSearchParams(location.search).has('effect-preview');
+let storageAvailable = !effectDemo;
 
 function validProgress(counts) {
   if (!counts || typeof counts !== 'object') return false;
@@ -22,6 +23,11 @@ function readProgress() {
   }
   try {
     const counts = JSON.parse(raw);
+    if (counts && typeof counts==='object') {
+      for (const kind of ['flying','rain','lightning']) {
+        if (!Object.hasOwn(counts,kind)) counts[kind]=0;
+      }
+    }
     if (validProgress(counts)) return counts;
   } catch { /* A damaged save starts a fresh game. */ }
   return {...emptyProgress};
@@ -32,7 +38,8 @@ function applyProgress(counts) {
   goldenScore = counts.golden;
   rainbowScore = counts.rainbow;
   cloudScore = counts.cloud;
-  score = counts.normal+goldenScore+rainbowScore+cloudScore;
+  flyingScore = counts.flying;
+  score = Object.keys(emptyProgress).reduce((sum,kind)=>sum+counts[kind],0);
   renderCounters();
 }
 
