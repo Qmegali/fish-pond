@@ -58,13 +58,12 @@ const updateMenu=(()=>{
 
   function update() {
     const {peak,shopSeen}=sessionProgress.player;
-    updateCornerButton(menuButton,peak.rainbow>=5,'right');
+    updateCornerButton(menuButton,menuUnlocked(sessionProgress.player),'right');
     if (menuButton.hidden && !pondMenu.open) return;
     sellButton.textContent=saleBreakdown(sessionProgress).kept ? 'Sell fish' : 'Sell all fish';
-    shopButton.hidden=peak.cloud<5;
     galleryButton.hidden=peak.flying<5;
-    const notify=!shopButton.hidden && (!shopSeen || hats.some(hat=>
-      hatUnlocked(sessionProgress.player,hat) && hasNewEffect(sessionProgress.player,hat.id)));
+    const notify=!shopSeen || hats.some(hat=>
+      hatUnlocked(sessionProgress.player,hat) && hasNewEffect(sessionProgress.player,hat.id));
     notice(menuButton,notify);
     notice(shopButton,notify);
     if (pondMenu.open) {
@@ -72,8 +71,7 @@ const updateMenu=(()=>{
         finalSale.close();
         confirmSale.close();
         pondMenu.close();
-      } else if ((pondMenu.dataset.view==='shop' && shopButton.hidden) ||
-                 (pondMenu.dataset.view==='gallery' && galleryButton.hidden)) show('home');
+      } else if (pondMenu.dataset.view==='gallery' && galleryButton.hidden) show('home');
       else render();
     }
   }

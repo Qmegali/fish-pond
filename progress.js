@@ -70,7 +70,7 @@ function selectHatLevel(player,key,level) {
 const hats=[
   {id:'fisher',name:"Fisher’s hat",price:10},
   {id:'robin',name:'Robin Hood hat',price:2000},
-  {id:'propeller',name:'Propeller hat',price:10000},
+  {id:'propeller',name:'Propeller hat',price:10000,unlock:'cloud'},
   {id:'halo',name:'Halo',price:20000,unlock:'flying'},
   {id:'umbrella',name:'Umbrella hat',price:30000,unlock:'rain'}
 ];
@@ -191,8 +191,12 @@ function resetRobinStreak(player) {
   return true;
 }
 
+function menuUnlocked(player) {
+  return player.peak.rainbow>=5;
+}
+
 function hatUnlocked(player,hat) {
-  return player.peak.cloud>=5 && (!hat.unlock || player.peak[hat.unlock]>=5);
+  return menuUnlocked(player) && (!hat.unlock || player.peak[hat.unlock]>=5);
 }
 
 // Debug ownership changes leave money and menu unlocks alone.
@@ -231,7 +235,7 @@ function resetMenuUnlocks(counts) {
   player.shopSeen=false;
   player.seenHats=[];
   const worn=hats.find(hat=>hat.id===player.wearing);
-  if (worn && (player.peak.rainbow<5 || !hatUnlocked(player,worn))) removeHat(player,worn);
+  if (worn && !hatUnlocked(player,worn)) removeHat(player,worn);
 }
 
 function removeHat(player,hat) {

@@ -3,6 +3,7 @@
 ## December 14, 2026
 
 - Added menu, selling fish, hats, and fish gallery
+- Adjusted when hats become available
 - Adjusted basket movement range, desktop pickup behavior, and mobile resting position
 - Adjusted fish spawn behavior, movement, and rarity
 - Cleaned up fish sprites and visual effects
