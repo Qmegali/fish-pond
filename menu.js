@@ -60,7 +60,6 @@ const updateMenu=(()=>{
     const {peak,shopSeen}=sessionProgress.player;
     updateCornerButton(menuButton,menuUnlocked(sessionProgress.player),'right');
     if (menuButton.hidden && !pondMenu.open) return;
-    sellButton.textContent=saleBreakdown(sessionProgress).kept ? 'Sell fish' : 'Sell all fish';
     galleryButton.hidden=peak.flying<5;
     const notify=!shopSeen || hats.some(hat=>
       hatUnlocked(sessionProgress.player,hat) && hasNewEffect(sessionProgress.player,hat.id));
@@ -142,6 +141,10 @@ const updateMenu=(()=>{
     show('shop');
   });
 
+  function saleLabel(kept) {
+    return kept ? 'Sell fish' : 'Sell all fish';
+  }
+
   function renderSale() {
     const list=views.sell;
     const {keep,sell,kept,total}=receipt ?? saleBreakdown(sessionProgress);
@@ -165,8 +168,7 @@ const updateMenu=(()=>{
       }
       list.append(summary);
     }
-    title.textContent=receipt ? 'Fish sold' : sellButton.textContent;
-    startSale.textContent=sellButton.textContent;
+    title.textContent=receipt ? 'Fish sold' : saleLabel(kept);
     startSale.disabled=!total;
     startSale.hidden=!!receipt;
   }
@@ -177,10 +179,10 @@ const updateMenu=(()=>{
     document.querySelector('#sale-question').textContent=quote.kept
       ? 'Are you sure? This will sell the fish listed for '+dollars(quote.total)+'.'
       : 'Are you sure? This will sell all your fish.';
-    document.querySelector('#final-question').textContent=quote.kept
-      ? 'Are you really sure? You will have '+quote.kept+' fish left, and you will have to work your way back up to '+quote.rarest+' fish.'
-      : 'Are you really sure? You will have no fish, and you will have to work your way back up.';
-    for (const button of [confirmSale,finalSale]) button.querySelector('.sell').textContent=startSale.textContent;
+    const remaining=quote.kept ? quote.kept+' fish left' : 'no fish';
+    document.querySelector('#final-question').textContent=
+      'Are you really sure? You will have '+remaining+', and you will have to work your way back up to '+quote.rarest+' fish.';
+    for (const dialog of [confirmSale,finalSale]) dialog.querySelector('.sell').textContent=saleLabel(quote.kept);
     confirmSale.showModal();
   });
   for (const [dialog,back] of [[confirmSale,'#cancel-sale'],[finalSale,'#cancel-final']]) {
