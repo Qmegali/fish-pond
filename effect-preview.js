@@ -15,10 +15,11 @@ function playEffectSample(value,tuning,pondFactor) {
     flashLightning(activeTime);
     if (kind==='lightning' && strike) {
       // Activate an actual fish so the surge, crackles and gap all appear.
-      setTimeout(()=>strike?.button.click(),Math.min(strike.activeEnd-strike.start-1,strike.travel+150));
+      setTimeout(()=>strike?.button.click(),Math.min(strike.activeEnd-strike.start-1,150));
     }
     return strike.end-strike.start+520;
   }
+  if (action==='double') return launchDoubleRainbow()+rainbowTrailLifetime+50;
   if (action==='confetti') {
     stage.classList.add('confetti-demo');
     count.textContent='100 fish';
@@ -31,13 +32,14 @@ function playEffectSample(value,tuning,pondFactor) {
       startStorm(activeTime,false,true);
       storm.nextRain=Infinity;
       f=dropRainFish(activeTime);
+      if (!f) return 1150;
     } else {
       f=launchFish(kind);
     }
     if (f.flying) {
-      return 1200+1000*flyingDuration(f,height,sprite)/fishPace(kind);
+      return 1200+1000*flyingDuration(f,height,sprite)/fishPace();
     }
-    return f.duration*1000/fishPace(kind)+(f.rainbow ? rainbowTrailLifetime+50 : 1150);
+    return f.duration*1000/fishPace()+(f.rainbow ? rainbowTrailLifetime+50 : 1150);
   }
   let rim=null;
   if (action==='basket') {
@@ -63,13 +65,13 @@ if (!effectDemo) {
   const groups=[
     ['Hand catches','catch',[...fishNames,'Lightning']],['Basket catches','basket',fishNames],
     ['Fish in flight','flight',fishNames],['Weather','weather',['Rain','Thunder']],
-    ['Other effects','',['Lightning strike','Milestone confetti']]
+    ['Other effects','',['Lightning strike','Milestone confetti','Double rainbow']]
   ];
   for (const [label,action,names] of groups) {
     const group=document.createElement('optgroup');
     group.label=label;
     names.forEach((name,i)=>{
-      const value=action ? action+'/'+name.toLowerCase() : ['strike','confetti'][i];
+      const value=action ? action+'/'+name.toLowerCase() : ['strike','confetti','double'][i];
       const suffix={catch:' catch',basket:' basket catch',flight:' flight',weather:'storm'};
       group.append(new Option(name+(suffix[action] || ''),value));
     });
@@ -91,6 +93,7 @@ if (!effectDemo) {
     frame.title=choice.selectedOptions[0].textContent+' preview';
     frame.inert=true;
     const value=choice.value;
+    if (value==='double') frame.style.height='22rem';
     frame.addEventListener('load',()=>{
       if (id!==run) return;
       const sample=frame.contentWindow;

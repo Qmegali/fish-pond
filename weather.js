@@ -8,6 +8,12 @@ const flyingLights = [];
 const rayTexture = document.createElement('canvas');
 let hadSkyEffects=false;
 let nextStormCheck=null, storm=null, strike=null;
+let chargedForStrike=null, strikeNumber=0;
+const basketButton=document.querySelector('#basket');
+function setBasketCharge(next) {
+  chargedForStrike=next;
+  basketButton.classList.toggle('electrified',next!==null);
+}
 const postStormRainbows=[];
 
 // Shadow, body, soft light, and rim are shared by sprites and their catch particles.
@@ -147,12 +153,12 @@ function prepareRayTexture(pixelRatio) {
   const bands=[[-.58,.13,.26],[-.04,.16,.35],[.60,.11,.23]];
   let noise=713;
   for (let y=0;y<h;y++) {
-    const t=(y+.5)/h, fall=(1-t)**1.35*Math.min(1,t/.065);
+    const t=(y+.5)/h, fall=(1-t)**.95*Math.min(1,t/.065);
     const halfWidth=topHalf+y+.5; // One pixel wider on each side per pixel down.
     for (let x=0;x<w;x++) {
       const u=(x+.5-w*.5)/halfWidth;
       const edge=Math.min(1,Math.max(0,(1-Math.abs(u))/.22));
-      let density=.55*edge*edge*(3-2*edge);
+      let density=.65*edge*edge*(3-2*edge);
       for (const [center,spread,strength] of bands) density+=strength*Math.exp(-((u-center)**2)/(2*spread**2));
       const i=4*(y*w+x);
       image.data[i]=255; image.data[i+1]=248; image.data[i+2]=215;
@@ -193,18 +199,69 @@ function weatherChances() {
   const flyingBeyondUnlock=flyingScore-s.stormFlyingThreshold;
   const stormFraction=Math.min(1,Math.max(0,flyingBeyondUnlock)/s.stormGrowthCatches);
   const rainFraction=Math.min(1,sessionProgress.rain/s.thunderGrowthCatches);
+  const chance=s.stormChanceBase+(s.stormChanceCap-s.stormChanceBase)*stormFraction;
   return {
-    storm:flyingBeyondUnlock<0 ? 0 : s.stormChanceBase+(s.stormChanceCap-s.stormChanceBase)*stormFraction,
+    storm:flyingBeyondUnlock<0 ? 0 : Math.min(100,chance*(hatBonus(sessionProgress.player,'rain') || 1)),
     thunder:s.thunderChanceBase+(s.thunderChance-s.thunderChanceBase)*rainFraction
   };
 }
 
+// Fish retain their own storm's tally until caught or gone. A storm can end
+// with rain still falling, or with a late jump still in play.
+function rainstormTally() {
+  return {rain:0,falling:0,caught:0,others:0,othersWithHat:0,allWithHat:true};
+}
+
+function trackStormFish(f,launch=activeTime) {
+  if (!storm?.tally || launch<storm.start || launch>=storm.end) return;
+  const tally=f.rainstorm=storm.tally;
+  if (f.kind==='rain') {
+    tally.rain++;
+    tally.falling++;
+  } else tally.others++;
+}
+
+function resolveStormFish(f,caught) {
+  const tally=f.rainstorm;
+  if (!tally) return;
+  const player=sessionProgress.player;
+  const tier=player.wearing==='umbrella' ? hatTier(player,'umbrella') : -1;
+  if (f.kind==='rain') {
+    tally.falling--;
+    if (caught) {
+      tally.caught++;
+      if (tier!==2) tally.allWithHat=false;
+    }
+  } else if (caught && tier===0) tally.othersWithHat++;
+  settleRainstorm(tally);
+}
+
+function settleRainstorm(tally) {
+  if (!tally.closed || tally.falling) return;
+  const perfect=tally.rain>0 && tally.caught===tally.rain;
+  if (perfect && !tally.celebrated) {
+    tally.celebrated=true;
+    celebrateMilestone();
+  }
+  if (tally.questDone) return;
+  const onlyOthers=!tally.caught && tally.others>0 && tally.othersWithHat===tally.others;
+  if (!onlyOthers && !(perfect && tally.allWithHat)) return;
+  tally.questDone=true;
+  changeProgress(({player})=>{
+    const step=hatQuests.umbrella.steps[hatTier(player,'umbrella')];
+    if (player.wearing!=='umbrella' || step?.storm!==(onlyOthers ? 'nonRain' : 'rain')) return false;
+    player.umbrellaProgress++;
+  },()=>{ if (debugPanel.open) showHatQuests(); });
+}
+
 function startStorm(start,thunder,preview=false) {
   clearStrike();
+  setBasketCharge(null);
   storm = {
     start, end:start+secondsBetween(settings.stormDurationMin,settings.stormDurationMax),
+    tally:thunder ? null : rainstormTally(),
     initialRain:rainTint, initialThunder:thunderTint,
-    thunder, preview, wind:Math.random()<.5 ? -1 : 1, lane:Math.random(), cloudSeed:Math.random()*4294967296,
+    thunder, preview, lane:Math.random(), cloudSeed:Math.random()*4294967296,
     nextRain:start+1000*settings.rainStartDelay,
     nextStrike:thunder ? start+secondsBetween(settings.firstStrikeMin,settings.firstStrikeMax) : Infinity
   };
@@ -212,25 +269,40 @@ function startStorm(start,thunder,preview=false) {
   nextStormCheck=null;
 }
 
+// Distances above the screen and below the waterline, in sprite heights.
+const rainEntry=.65, rainExit=.5;
 function dropRainFish(launch) {
   const depth = highestOrigin+(.5+.5*Math.random())*(lowestOrigin-highestOrigin);
-  // Sample the crossing point halfway down the fall, including both edges of the pond.
-  storm.lane=(storm.lane+.36+Math.random()*.28)%1;
-  const travel=storm.wind*.50*(depth*height+sprite*1.15)/width;
-  const referenceDrop=(highestOrigin+lowestOrigin)*.5*height+sprite*1.15;
+  const padding=sprite*(rainEntry+rainExit);
+  const fall=depth*height+padding;
+  const minVisible=.70;
+  if (depth*height<minVisible*fall) return null;
+  // For a straight fall, time and distance fractions match. Bound the start
+  // so the center spends at least minVisible inside both axes at once.
+  // Only steepen the angle if the pond is too narrow for a full crossing.
+  const travel=Math.min(.50*fall/width,1/minVisible);
+  const entersTop=sprite*rainEntry/fall, reachesWater=1-sprite*rainExit/fall;
+  const first=-(reachesWater-minVisible)*travel;
+  const last=1-(entersTop+minVisible)*travel;
+  // Leave space between consecutive paths, but allow runs on the same side.
+  storm.lane=(storm.lane+.18+Math.random()*.64)%1;
+  const start=first+storm.lane*(last-first);
+  const referenceDrop=(highestOrigin+lowestOrigin)*.5*height+padding;
   const fallSeconds=secondsBetween(settings.rainFlightMin,settings.rainFlightMax)/1000;
   const speed=referenceDrop/fallSeconds;
-  return addFish({kind:'rain',start:storm.lane-travel/2,travel,
-    depth,age:0,duration:(depth*height+sprite*1.15)/speed,firstFrameMs:activeTime-launch,airborne:false});
+  return addFish({kind:'rain',start,travel,
+    depth,age:0,duration:fall/speed,firstFrameMs:activeTime-launch,airborne:false},launch);
 }
 
 function clearStrike() {
+  if (strike && strike.pieces.some(piece=>!piece.caught)) recordEscape();
+  if (strike && chargedForStrike===strike.number) setBasketCharge(null);
   stormFlash.style.opacity=0;
   strike?.button.remove();
   strike = null;
 }
 
-function lightningFork(x,y,side,top,bottom) {
+function lightningFork(x,y,side,top,bottom,segments) {
   function limb(sx,sy,angle,length,steps) {
     let path='M'+sx+' '+sy, px=sx, py=sy;
     const joints=[];
@@ -240,6 +312,7 @@ function lightningFork(x,y,side,top,bottom) {
       const nx=px+Math.cos(direction)*stride;
       const ny=Math.max(top,Math.min(bottom,py+Math.sin(direction)*stride));
       path+=' L'+nx+' '+ny;
+      segments.push([[px,py],[nx,ny]]);
       px=nx; py=ny;
       joints.push([px,py]);
     }
@@ -280,10 +353,42 @@ function spaceLightningForks(pieces,water) {
       }
     }
     if (!best) continue;
-    forks[best.index]=lightningFork(best.x,best.y,best.side,top+2,bottom-2);
+    forks[best.index]=lightningFork(best.x,best.y,best.side,top+2,bottom-2,pieces[best.index].segments);
     preferred=-best.side;
   }
   return forks;
+}
+
+// The glow is soft enough to paint at quarter resolution. Keep the steady halo
+// separate so fading the flash never needs to blur the whole SVG again.
+function boltGlow(button,line,forks,flashWidth,impactX,impactY) {
+  const channel=new Path2D(line);
+  function layer() {
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.ceil(width/4);
+    canvas.height=Math.ceil(height/4);
+    button.prepend(canvas);
+    const c=canvas.getContext('2d');
+    c.scale(canvas.width/width,canvas.height/height);
+    // Draw only the blurred shadow on the canvas, leaving the crisp edge to SVG.
+    c.translate(-2*width,0);
+    c.shadowOffsetX=2*canvas.width;
+    c.lineJoin=c.lineCap='round';
+    return c;
+  }
+  function stroke(c,path,size,color,blur) {
+    c.lineWidth=size;
+    c.shadowColor=c.strokeStyle=color;
+    c.shadowBlur=blur/4;
+    c.stroke(path);
+  }
+  const steady=layer(), burst=layer();
+  stroke(steady,channel,30,'#ffeca6',18);
+  stroke(steady,new Path2D(forks),4,'#fffddd',8);
+  stroke(burst,channel,flashWidth+12,'#fff8b9',28);
+  channel.lineTo(impactX,impactY);
+  stroke(burst,channel,flashWidth+42,'#ffe6a0',48);
+  return burst.canvas;
 }
 
 function flashLightning(start) {
@@ -292,6 +397,7 @@ function flashLightning(start) {
   svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
   const water=height*(settings.strikeDepthMin+Math.random()*(settings.strikeDepthMax-settings.strikeDepthMin))/100;
   if (water<=0) return;
+  stormTargets.style.zIndex=pondLayer(water/height);
   const spread=Math.min(width*.62,water*.65);
   const center=spread/2+sprite*.5+Math.random()*Math.max(0,width-spread-sprite);
   const facing=Math.random()<.5 ? -1 : 1;
@@ -323,17 +429,14 @@ function flashLightning(start) {
     tip.setAttribute('class',css);
     const half=Math.min(bareLength*.55,width/2);
     tip.setAttribute('points',[[rootX-uy*half,rootY+ux*half],[impactX,impactY],[rootX+uy*half,rootY-ux*half]].map(p=>p.join(',')).join(' '));
-    tip.style.display='none';
-    svg.append(tip);
     return tip;
   }
-  const tip=makeTip('bolt-tip',23), flashTip=makeTip('bolt-flash-tip',flashWidth);
-  svg.insertBefore(tip,bodies);
-  stormFlash.style.setProperty('--sky-x',points[0][0]/width*100+'%');
-  stormFlash.style.setProperty('--water-x',points[3][0]/width*100+'%');
-  stormFlash.style.setProperty('--water-y',water/height*100+'%');
-  button.style.setProperty('--impact-x',(points[3][0]/width*100)+'%');
-  button.style.setProperty('--impact-y',(water/height*100)+'%');
+  svg.insertBefore(makeTip('bolt-tip',23),bodies);
+  const flashTip=makeTip('bolt-flash-tip',flashWidth);
+  svg.append(flashTip);
+  const zones=document.createElementNS(svg.namespaceURI,'g');
+  zones.classList.add('bolt-zones');
+  svg.append(zones);
   points[3]=[rootX,rootY];
   for (let i=1;i<points.length;i++) {
     const [x,y]=points[i-1], dx=points[i][0]-x, dy=points[i][1]-y;
@@ -361,14 +464,26 @@ function flashLightning(start) {
       const hit=document.createElementNS(svg.namespaceURI,'path');
       hit.setAttribute('class','bolt-hit');
       hit.dataset.piece=pieces.length;
-      pieces.push({body,hit,origin,bend:[bendX,bendY],caught:false});
+      const bend=[bendX,bendY];
+      pieces.push({body,hit,origin,bend,center:[cx,cy],caught:false,
+        segments:[[[x+dx*j/spans,y+dy*j/spans],bend],[bend,[tipX,tipY]]]});
     }
   }
   const forks=spaceLightningForks(pieces,water);
-  pieces.forEach((piece,i)=>piece.hit.setAttribute('d',piece.origin+channel[i]+' '+forks[i]));
-  const pace=fishPace('lightning');
-  const activeEnd=start+settings.strikeDuration/pace;
-  const fade=settings.strikeFade/pace;
+  pieces[pieces.length-1].segments.push([[rootX,rootY],[impactX,impactY]]);
+  // Assemble the entire strike before attaching it, including every catch target.
+  pieces.forEach((piece,i)=>{
+    piece.hit.setAttribute('d',piece.origin+channel[i]+' '+forks[i]);
+    hitAreas.append(piece.hit);
+    bodies.append(piece.body);
+  });
+  const line=`M${points[0][0]} ${points[0][1]}`+channel.join('');
+  for (const layer of [corona,core,filament,flash]) layer.setAttribute('d',line);
+  const forkPath=forks.join(' ');
+  branches.setAttribute('d',forkPath);
+  const glow=boltGlow(button,line,forkPath,flashWidth,impactX,impactY);
+  const activeEnd=start+settings.strikeDuration;
+  const fade=settings.strikeFade;
   function catchStrike(event) {
     if (paused || strike?.button!==button || activeTime>=strike.end) return;
     const pointer=event.type==='pointerdown';
@@ -376,75 +491,161 @@ function flashLightning(start) {
     if (!target) return;
     const piece=pieces[Number(target.dataset.piece)];
     if (piece.caught || !piece.body.isConnected) return;
-    const bounds=svg.getBoundingClientRect(), rect=piece.body.getBoundingClientRect();
-    const x=(pointer ? event.clientX : rect.left+rect.width/2)-bounds.left;
-    const y=(pointer ? event.clientY : rect.top+rect.height/2)-bounds.top;
+    const bounds=pointer && svg.getBoundingClientRect();
+    const x=pointer ? event.clientX-bounds.left : piece.center[0]*width/svg.viewBox.baseVal.width;
+    const y=pointer ? event.clientY-bounds.top : piece.center[1]*height/svg.viewBox.baseVal.height;
+    collect(piece,x,y);
+  }
+  function collect(piece,x,y) {
+    if (piece.caught) return;
     piece.caught=true;
     piece.body.remove();
     piece.hit.remove();
+    piece.margin?.remove();
+    piece.zone?.remove();
     const surge=pathLayer('bolt-surge'), box=svg.viewBox.baseVal;
     surge.style.opacity=settings.catchFlashPercent/100;
-    surge.setAttribute('d',piece.origin+' L'+piece.bend.join(' ')+' L'+(x*box.width/bounds.width)+' '+(y*box.height/bounds.height));
+    surge.setAttribute('d',piece.origin+' L'+piece.bend.join(' ')+' L'+(x*box.width/width)+' '+(y*box.height/height));
     surge.setAttribute('pathLength','1');
     surge.setAttribute('stroke-dasharray','.25 2');
     strike.surges.push({path:surge,start:activeTime});
-    scatterCrackles(x,y);
+    scatterCrackles(x,y,strike.depth);
     drawStrike();
     recordCatch('lightning');
   }
-  button.addEventListener('pointerdown',event=>{ if (event.button===0) catchStrike(event); });
+  button.addEventListener('pointerdown',event=>{
+    if (event.button!==0) return;
+    event.stopPropagation();
+    catchStrike(event);
+  });
   button.addEventListener('click',event=>{ if (event.detail===0) catchStrike(event); });
   stormTargets.append(button);
-  strike = {button,bodies,hitAreas,pieces,revealed:0,surges:[],start,activeEnd,end:activeEnd+fade,travel:settings.strikeTravel/pace,fade,
-    origin:`M${points[0][0]} ${points[0][1]}`,channel,forks,corona,branches,core,filament,flash,tip,flashTip};
+  strike = {number:++strikeNumber,depth:water/height,collect,button,bodies,zones,pieces,
+    surges:[],start,activeEnd,end:activeEnd+fade,fade,flash,flashTip,glow,svg};
+  updateStrikeMargin();
   drawStrike();
 }
 
-function drawStrike() {
-  const {bodies,button,pieces,start,activeEnd,end,travel,fade}=strike;
-  const age=activeTime-start;
-  const lit=Math.min(pieces.length,1+Math.floor(pieces.length*(Math.min(activeTime,activeEnd)-start)/travel));
-  if (strike.revealed<lit) {
-    while (strike.revealed<lit) {
-      const piece=pieces[strike.revealed++];
-      bodies.append(piece.body);
-      strike.hitAreas.append(piece.hit);
-    }
-    const line=strike.origin+strike.channel.slice(0,lit).join('');
-    for (const layer of [strike.corona,strike.core,strike.filament,strike.flash]) layer.setAttribute('d',line);
-    strike.branches.setAttribute('d',strike.forks.slice(0,lit).join(' '));
-    if (lit===pieces.length) {
-      strike.tip.style.display='';
-      strike.flashTip.style.display='';
+// A hat can change while a paused strike is already on screen.
+function updateStrikeMargin() {
+  const extra=hatMargin();
+  if (extra===(strike.extraMargin ?? 0)) return;
+  strike.extraMargin=extra;
+  strike.button.style.setProperty('--hit-stroke',7+extra*2+'px');
+  for (const piece of strike.pieces) {
+    if (piece.caught) continue;
+    piece.zone?.remove();
+    piece.zone=null;
+    piece.margin?.remove();
+    piece.margin=null;
+    if (!extra) continue;
+    const outline=document.querySelector('#emoji-outline').cloneNode();
+    outline.removeAttribute('id');
+    outline.setAttribute('transform',piece.body.getAttribute('transform'));
+    outline.setAttribute('vector-effect','non-scaling-stroke');
+    outline.setAttribute('stroke-width',extra*2);
+    outline.setAttribute('stroke','transparent');
+    outline.classList.add('strike');
+    outline.dataset.piece=piece.body.dataset.piece;
+    piece.hit.before(outline);
+    piece.margin=outline;
+  }
+}
+
+// Clip a segment against the basket in each axis, including horizontal forks.
+function segmentTouchesRim(a,b,rim,padding=0) {
+  let enter=0, exit=1;
+  for (const [i,center,radius] of [[0,rim.current.x,rim.halfWidth],[1,rim.current.y,rim.halfHeight]]) {
+    const delta=b[i]-a[i], low=center-radius-padding, high=center+radius+padding;
+    if (!delta) {
+      if (a[i]<low || a[i]>high) return false;
+    } else {
+      const t0=(low-a[i])/delta, t1=(high-a[i])/delta;
+      enter=Math.max(enter,Math.min(t0,t1));
+      exit=Math.min(exit,Math.max(t0,t1));
+      if (enter>exit) return false;
     }
   }
+  return true;
+}
+
+// Check the scheduled time, so a frame arriving slightly late cannot turn
+// an eligible charge into a charge with no following bolt.
+function nextStrikeFits() {
+  return storm.nextStrike+settings.strikeDuration+settings.strikeFade<=storm.end;
+}
+
+function touchBasketLightning(opening) {
+  if (!strike || !storm || strike.hitBasket) return;
+  const collecting=chargedForStrike===strike.number;
+  const rim=opening || (!collecting && basket.dockedOpening());
+  if (!rim) return;
+  const box=strike.svg.viewBox.baseVal;
+  const sx=width/box.width, sy=height/box.height;
+  for (const piece of strike.pieces) {
+    if (collecting) {
+      if (piece.caught) continue;
+      const x=piece.center[0]*sx,y=piece.center[1]*sy;
+      // Sweep the held rim past each stationary fish, including between frames.
+      const dx=rim.current.x-rim.previous.x, dy=rim.current.y-rim.previous.y;
+      if (segmentTouchesRim([x+dx,y+dy],[x,y],rim,sprite*.23+hatMargin())) {
+        strike.collect(piece,x,y);
+      }
+    } else if (piece.segments.some(([a,b])=>segmentTouchesRim(
+      [a[0]*sx,a[1]*sy],[b[0]*sx,b[1]*sy],rim,3))) {
+      strike.hitBasket=true;
+      if (nextStrikeFits() && Math.random()*100<settings.basketElectrifyChance) {
+        resetBasketLightning();
+        setBasketCharge(strike.number+1);
+      } else scorchBasket();
+      return;
+    }
+  }
+}
+
+function drawStrike() {
+  const {bodies,button,start,activeEnd,end,fade}=strike;
+  const age=activeTime-start;
   for (let i=strike.surges.length-1;i>=0;i--) {
     const {path,start}=strike.surges[i], t=(activeTime-start)/85;
     if (t>=1) { path.remove(); strike.surges.splice(i,1); }
     else path.setAttribute('stroke-dashoffset',.25-1.25*t);
   }
-  button.inert=activeTime>=end || (lit===pieces.length && !bodies.childElementCount);
+  button.inert=activeTime>=end || !bodies.childElementCount;
   // One crest during the strike. Finish revealing the fish before their own fade.
-  const full=activeEnd-start, hold=Math.min(travel+120,full*.32);
+  const full=activeEnd-start, hold=Math.min(120,full*.32);
   const reveal=Math.min(280,full*.55);
   const t=Math.min(1,Math.max(0,(age-hold)/reveal));
   const glare=1-t*t*(3-2*t);
   const whiteout=settings.boltFlashPercent/100*glare;
   strike.flash.style.opacity=whiteout;
+  strike.glow.style.opacity=whiteout;
   strike.flashTip.style.opacity=whiteout;
   bodies.style.opacity=1-.96*whiteout;
   // The whole pond flashes once on contact, then the longer bolt reveal plays over it.
-  const flashAge=Math.max(0,age-Math.min(70,travel));
-  stormFlash.style.opacity=settings.screenFlashPercent/100*Math.max(0,1-flashAge/245)**2;
-  button.classList.toggle('charged',settings.boltFlashPercent>0 && !button.inert && age>=travel && age<travel+100);
+  stormFlash.style.opacity=settings.screenFlashPercent/100*Math.max(0,1-age/245)**2;
+  button.classList.toggle('charged',settings.boltFlashPercent>0 && !button.inert && age<100);
   button.style.opacity=Math.max(0,Math.min(1,(end-activeTime)/Math.max(1,fade)));
+}
+
+function launchDoubleRainbow() {
+  const paths=doubleRainbowPaths(width,height,sprite);
+  const flightMs=paths[0].duration*1000/fishPace();
+  for (const path of paths) {
+    path.trailHoldUntil=activeTime+flightMs;
+    launchFish('rainbow',0,path).firstFrameMs=0;
+  }
+  return flightMs;
 }
 
 function releaseStormRainbows() {
   if (storm && settings.blockStormRainbows) return;
-  while (postStormRainbows.length && postStormRainbows[0]<=activeTime) {
+  while (postStormRainbows.length && postStormRainbows[0].at<=activeTime) {
+    const {tally}=postStormRainbows[0];
+    if (tally?.falling) return;
     postStormRainbows.shift();
-    launchFish('rainbow').firstFrameMs=0;
+    if (tally?.celebrated) launchDoubleRainbow();
+    else launchFish('rainbow').firstFrameMs=0;
   }
 }
 
@@ -455,6 +656,7 @@ function advanceWeather() {
     nextStormCheck=null;
     if (storm) {
       clearStrike();
+      setBasketCharge(null);
       storm=null;
       setWeatherMaterials('clear');
       overcast.style.opacity = 0;
@@ -462,6 +664,8 @@ function advanceWeather() {
     return;
   }
   if (!storm) {
+    // Let any rain fish still falling resolve before the next storm.
+    if (settings.blockStormRainbows && postStormRainbows.length) return;
     if (nextStormCheck===null) nextStormCheck=activeTime+1000;
     if (activeTime<nextStormCheck) return;
     const seconds=1+Math.floor((activeTime-nextStormCheck)/1000);
@@ -473,8 +677,13 @@ function advanceWeather() {
     startStorm(activeTime,Math.random()*100<odds.thunder);
   }
   if (activeTime>=storm.end) {
-    if (settings.postStormRainbow) postStormRainbows.push(storm.end+1000);
+    if (storm.tally) {
+      storm.tally.closed=true;
+      settleRainstorm(storm.tally);
+    }
+    if (settings.postStormRainbow) postStormRainbows.push({at:storm.end+1000,tally:storm.tally});
     clearStrike();
+    setBasketCharge(null);
     storm = null;
     releaseStormRainbows();
     nextStormCheck=activeTime+1000;
@@ -486,7 +695,7 @@ function advanceWeather() {
   overcast.style.opacity = fade;
   for (let drops=0;storm.nextRain<=activeTime && drops<128;drops++) {
     dropRainFish(storm.nextRain);
-    const interval = spawnRates().min*(settings.rainIntervalMinPercent+
+    const interval = (storm.thunder ? 2 : 1)*swellScale(storm.nextRain)*spawnRates().min*(settings.rainIntervalMinPercent+
       Math.random()*(settings.rainIntervalMaxPercent-settings.rainIntervalMinPercent))/100;
     // A zero minimum in debug produces one drop per frame.
     if (interval===0) { storm.nextRain=activeTime; break; }
@@ -495,9 +704,10 @@ function advanceWeather() {
   if (strike && activeTime>=strike.end) clearStrike();
   if (activeTime>=storm.nextStrike) {
     clearStrike();
-    const displayTime=(settings.strikeDuration+settings.strikeFade)/fishPace('lightning');
-    if (storm.end-activeTime>=displayTime) flashLightning(activeTime);
-    storm.nextStrike = activeTime+Math.max(displayTime,secondsBetween(settings.strikeSpacingMin,settings.strikeSpacingMax));
-  }
-  if (strike) drawStrike();
+    const displayTime=settings.strikeDuration+settings.strikeFade;
+    if (nextStrikeFits()) {
+      flashLightning(Math.min(activeTime,storm.end-displayTime));
+      storm.nextStrike=activeTime+Math.max(displayTime,secondsBetween(settings.strikeSpacingMin,settings.strikeSpacingMax));
+    } else storm.nextStrike=Infinity;
+  } else if (strike) drawStrike();
 }

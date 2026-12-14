@@ -1,44 +1,68 @@
 const stage = document.querySelector('main');
+// Keep touch holds on controls in the game, leaving menu text and right-clicks alone.
+document.addEventListener('contextmenu',event=>{
+  if (event.pointerType!=='touch' && event.pointerType!=='pen' && !event.sourceCapabilities?.firesTouchEvents) return;
+  if (event.target.closest('main, #menu-close, canvas, svg, img, .fish-window')) event.preventDefault();
+});
 const basket = createBasket(stage);
 const school = document.querySelector('#school');
 const count = document.querySelector('#count');
-const goldCount = document.querySelector('#gold-count');
-const rainbowCount = document.querySelector('#rainbow-count');
-const cloudCount = document.querySelector('#cloud-count');
-const flyingCount = document.querySelector('#flying-count');
 const effects = document.createElement('canvas');
 effects.setAttribute('aria-hidden','true');
 Object.assign(effects.style, {position:'absolute', inset:'0', width:'100%', height:'100%', pointerEvents:'none'});
 stage.insertBefore(effects,school);
 const brush = effects.getContext('2d');
 const fish = new Set();
+let zoneInk=null;
 const ripples = [];
 const pops = [];
 const catchParticles = [];
 const cloudPuffLifetime=900;
 const cloudPuffMotionFraction=cloudPuffLifetime/1650;
 const feathers = [];
+// The pond and each gallery window have their own clocks, surfaces and particles.
+const pondCatch={
+  pops,catchParticles,feathers,splashes,crackles,brush,fineInk,effects,materials,
+  get activeTime(){return activeTime;}, get sprite(){return sprite;},
+  get width(){return width;}, get height(){return height;},
+  get pixel(){return Math.max(2,Math.round(width/pond.width));}
+};
 const confetti = [];
 const rainbowTrail = [];
 const rainbowTrailLifetime=1600;
 const rainbowColors = ['#ff526d','#ff9a38','#ffe848','#65df73','#40dce8','#6585ff','#cc67fa'];
 const trailSparkles = [];
-const fishKinds=['normal','golden','rainbow','cloud','flying','rain','lightning'];
 function releaseSettings() {
-  const s={blockStormRainbows:true,postStormRainbow:true,pauseGoldenThreshold:5,fishTravelSpeed:1,widthSpeedBrake:15,mouseSpeedPercent:90,largestFishSpeedPercent:120,stormChanceBase:.2,stormChanceCap:.6,stormGrowthCatches:40,
+  const s={swellsEnabled:true,swellSpacingMin:12,swellSpacingMax:25,swellHoldMin:1,swellHoldMax:5,
+    swellFade:1,swellSmall:10,swellLarge:20,
+    blockStormRainbows:true,postStormRainbow:true,pauseGoldenThreshold:5,widthSpeedBrake:15,largestFishSpeedPercent:120,stormChanceBase:.2,stormChanceCap:.6,stormGrowthCatches:40,
     thunderChanceBase:0,thunderGrowthCatches:100,rainStartDelay:2,screenFlashPercent:18,
     boltFlashPercent:50,catchFlashPercent:100,...structuredClone(releaseBalance)};
   s.heightResponseAbove ??= s.heightSpeedResponse ?? 40;
   s.heightResponseBelow ??= s.heightSpeedResponse ?? 70;
   s.basketRainThreshold ??= s.basketRainbowThreshold ?? 5;
+  s.basketElectrifyChance ??= 5;
+  delete s.lightningScorchesBasket;
+  s.secretHatEffects ??= true;
+  s.lullChance ??= 4;
+  delete s.lullSpacingMin;
+  delete s.lullSpacingMax;
+  s.swellLargeChance ??= 0;
+  s.swellHuge ??= 50;
+  s.swellExtreme ??= 80;
+  s.swellExtremeChance ??= 0;
+  s.swellChanceBonuses ??= [];
+  s.swellHugeChanceBonuses ??= [];
+  s.swellExtremeChanceBonuses ??= [];
+  s.swellFrequencyBonuses ??= [];
   delete s.basketRainbowThreshold;
   delete s.heightSpeedResponse;
   delete s.travelScaleMode;
   delete s.scaleTravelToPond;
   delete s.counterColors;
-  s.travelSpeedPercent={normal:100,rainbow:100,cloud:100,flying:100,rain:100,lightning:100,...s.travelSpeedPercent};
-  // Older balance exports end their per-fish tables at Flying.
-  for (const rows of [s.intervalStages.min,s.intervalStages.max,s.catchBonuses]) {
+  // Swell tables start with all catches, interval tables have two normal stages.
+  for (const rows of [s.intervalStages.min,s.intervalStages.max,s.catchBonuses,s.swellChanceBonuses,
+    s.swellHugeChanceBonuses,s.swellExtremeChanceBonuses,s.swellFrequencyBonuses]) {
     const length=fishKinds.length+(rows===s.catchBonuses ? 0 : 1);
     while (rows.length<length) rows.push({rate:0,count:0,cap:0});
   }
@@ -46,82 +70,73 @@ function releaseSettings() {
 }
 const settings=releaseSettings();
 const minFishPixels=42, maxFishPixels=64;
-const finePointer=matchMedia('(pointer: fine)');
-const coarsePointer=matchMedia('(pointer: coarse)');
-let lastPointer=null;
 let travelFactor=1;
 let previewTravelFactor=null;
 function updateTravelFactor() {
-  const input=lastPointer ?? (finePointer.matches ? 'mouse' : coarsePointer.matches ? 'touch' : 'unknown');
-  const clickFactor=input==='mouse' ? settings.mouseSpeedPercent/100 : 1;
   const sizeFraction=(sprite-minFishPixels)/(maxFishPixels-minFishPixels);
   const sizeFactor=1+sizeFraction*(settings.largestFishSpeedPercent/100-1);
   const response=height<641 ? settings.heightResponseBelow : settings.heightResponseAbove;
   const dimensionFactor=(height/641)**(response/100-1)*(width/393)**(-settings.widthSpeedBrake/100);
-  travelFactor=dimensionFactor*clickFactor*sizeFactor;
+  travelFactor=dimensionFactor*sizeFactor;
   const round=n=>Number(n.toFixed(3));
   document.querySelector('#pond-travel-factor').textContent=
-    (lastPointer ? input : input+' (estimated)')+' ×'+round(clickFactor)+' · '+round(sprite)+' px fish ×'+round(sizeFactor)+
+    round(sprite)+' px fish ×'+round(sizeFactor)+
     ' · combined with pond size '+Number((travelFactor*100).toFixed(1))+'%';
 }
-function primaryPointerChanged() {
-  if (!lastPointer) updateTravelFactor();
+function hatSpeed() {
+  return 1-hatBonus(sessionProgress.player,'speed')/100;
 }
-finePointer.addEventListener('change',primaryPointerChanged);
-coarsePointer.addEventListener('change',primaryPointerChanged);
-window.addEventListener('pointerdown',event=>{
-  if (!['mouse','touch','pen'].includes(event.pointerType) || event.pointerType===lastPointer) return;
-  lastPointer=event.pointerType;
-  updateTravelFactor();
-},true);
-function fishPace(kind) {
-  const percent=settings.travelSpeedPercent[kind==='golden' ? 'normal' : kind];
-  if (kind==='lightning') return percent/100;
-  return percent/100*settings.fishTravelSpeed*(previewTravelFactor ?? travelFactor);
+function hatMargin() {
+  return hatBonus(sessionProgress.player,'margin');
+}
+function fishPace() {
+  return (previewTravelFactor ?? travelFactor)*hatSpeed();
 }
 function normalCatches() {
   return sessionProgress.normal;
 }
 
-function tierPercent(catches,threshold,base,gain,cap,override) {
-  if (override !== null) return override;
-  return catches < threshold ? 0 : Math.min(cap,base+(catches-threshold)*gain);
+function tierPercent(kind,catches,threshold,base,gain,cap,override) {
+  const chance=override ?? (catches<threshold ? 0 : Math.min(cap,base+(catches-threshold)*gain));
+  let scale=1;
+  if (kind==='cloud' || kind==='flying') scale=hatBonus(sessionProgress.player,kind) || 1;
+  return Math.min(100,chance*scale);
 }
 
-function spawnChances(time=activeTime) {
+function spawnChances(time=activeTime,counts=sessionProgress,weather=storm) {
   const s = settings;
-  const flying = tierPercent(cloudScore,s.flyingThreshold,s.flyingBase,s.flyingStep,s.flyingCap,s.flyingChanceOverride);
-  const cloud = Math.min(100-flying,tierPercent(rainbowScore,s.cloudThreshold,s.cloudBase,s.cloudStep,s.cloudCap,s.cloudChanceOverride));
-  const inStorm=storm && time>=storm.start && time<storm.end;
+  const flying = tierPercent('flying',counts.cloud,s.flyingThreshold,s.flyingBase,s.flyingStep,s.flyingCap,s.flyingChanceOverride);
+  const cloud = Math.min(100-flying,tierPercent('cloud',counts.rainbow,s.cloudThreshold,s.cloudBase,s.cloudStep,s.cloudCap,s.cloudChanceOverride));
+  const inStorm=weather && time>=weather.start && time<weather.end;
   const rainbow = s.blockStormRainbows && inStorm ? 0 : Math.min(100-flying-cloud,
-    tierPercent(goldenScore,s.rainbowThreshold,s.rainbowBase,s.rainbowStep,s.rainbowCap,s.rainbowChanceOverride));
+    tierPercent('rainbow',counts.golden,s.rainbowThreshold,s.rainbowBase,s.rainbowStep,s.rainbowCap,s.rainbowChanceOverride));
   const golden = Math.min(100-flying-cloud-rainbow,
-    tierPercent(normalCatches(),s.catchThreshold,s.chanceBase,s.chanceStep,s.chanceCap,s.chanceOverride));
+    tierPercent('golden',counts.normal,s.catchThreshold,s.chanceBase,s.chanceStep,s.chanceCap,s.chanceOverride));
   return {flying,cloud,rainbow,golden};
 }
 
-function intervalBounds(normal,golden,rainbow,cloud,flying,rain,lightning) {
+function intervalBounds(catches,balance) {
+  const [normal,...other]=catches;
   function reduction(stages) {
-    const counts = [normal,Math.max(0,normal-stages[0].count),golden,rainbow,cloud,flying,rain,lightning];
-    return stages.reduce((sum,stage,i)=>sum+Math.min(stage.cap,Math.min(counts[i],stage.count)*stage.rate),0);
+    const counts = [normal,Math.max(0,normal-stages[0].count),...other];
+    return stages.reduce((sum,stage,i)=>sum+catchBonus(stage,counts[i]),0);
   }
-  const min = Math.max(0,settings.baseMinInterval-reduction(settings.intervalStages.min));
-  let remaining = normal+golden+rainbow+cloud+flying+rain+lightning;
-  let maxReduction = reduction(settings.intervalStages.max);
-  for (const stage of settings.intervalStages.maxTotal) {
+  const min = Math.max(0,balance.baseMinInterval-reduction(balance.intervalStages.min));
+  let remaining = catches.reduce((sum,count)=>sum+count,0);
+  let maxReduction = reduction(balance.intervalStages.max);
+  for (const stage of balance.intervalStages.maxTotal) {
     const used = Math.min(remaining,stage.count);
     maxReduction += Math.min(stage.cap,used*stage.rate);
     remaining -= used;
   }
-  const max = Math.max(min,.01,settings.baseMaxInterval-maxReduction);
+  const max = Math.max(min,.01,balance.baseMaxInterval-maxReduction);
   return {min,max};
 }
 
-function spawnRates(counts=fishKinds.map(kind=>sessionProgress[kind])) {
-  const bonuses = settings.catchBonuses.map((stage,i)=>
-    Math.min(Math.min(counts[i],stage.count)*stage.rate,stage.cap));
-  const credit = bonuses.reduce((sum,bonus)=>sum+bonus,settings.startingRollCredit);
-  return {...intervalBounds(...counts),credit,bonuses};
+function baseSpawnRates(counts=fishKinds.map(kind=>sessionProgress[kind]),balance=settings) {
+  const bonuses = balance.catchBonuses.map((stage,i)=>catchBonus(stage,counts[i]));
+  const credit = bonuses.reduce((sum,bonus)=>sum+bonus,balance.startingRollCredit);
+  return {...intervalBounds(counts,balance),credit,bonuses};
 }
 const {gravity,highestOrigin,lowestOrigin,minPeak,maxPeak} = releaseBalance;
 const popRays = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
@@ -134,18 +149,21 @@ const jumpStamps = new Float64Array(101);
 let paused = false;
 const pauseButton = document.querySelector('#pause');
 let pausedAnimations = [];
-let pauseWasAvailable;
-function updatePauseUnlock() {
-  const available=goldenScore>=settings.pauseGoldenThreshold;
-  if (available===pauseWasAvailable) return;
-  pauseButton.hidden=!available;
-  pauseButton.disabled=!available;
-  if (available && pauseWasAvailable===false) {
-    pauseButton.animate([{translate:'calc(-100% - max(.5rem, env(safe-area-inset-left)) - 4px) 0'},{translate:'0 0'}],
-      {duration:2000,easing:'ease-out'});
+function updateCornerButton(button,available,side) {
+  if (button.dataset.initialized && button.hidden===!available) return;
+  const wasHidden=button.hidden;
+  button.hidden=button.disabled=!available;
+  if (wasHidden && available && button.dataset.initialized) {
+    const offset=side==='left' ? 'calc(-100% - max(.5rem, env(safe-area-inset-left)) - 4px)' :
+      'calc(100% + max(.5rem, env(safe-area-inset-right)) + 4px)';
+    button.animate([{translate:offset+' 0'},{translate:'0 0'}],{duration:2000,easing:'ease-out'});
   }
-  pauseWasAvailable=available;
-  if (!available && paused) setPaused(false);
+  button.dataset.initialized='true';
+}
+function updatePauseUnlock() {
+  const available=sessionProgress.player.pauseUnlocked;
+  updateCornerButton(pauseButton,available,'left');
+  if (!available && paused && !pondMenu.open) setPaused(false);
 }
 pauseButton.addEventListener('click',()=>setPaused(!paused));
 function setPaused(value) {
@@ -269,30 +287,51 @@ function drawConfetti() {
   brush.restore();
 }
 
-function recordCatch(kind) {
-  changeProgress(counts=>{ counts[kind]++; },()=>{
+let pendingCatches=0;
+function recordEscape() {
+  const player=sessionProgress.player;
+  if (player.wearing!=='robin') return;
+  const step=hatQuests.robin.steps[hatTier(player,'robin')];
+  if (!pendingCatches && (!step?.streak || player.robinCatches===step.start)) return;
+  // Use the same save queue as catches, including a catch earlier this frame.
+  changeProgress(({player})=>player.wearing==='robin' && resetRobinStreak(player),()=>{
+    if (debugPanel.open) showHatQuests();
+  });
+}
+
+function recordCatch(kind,zone,byHand=true,inRainstorm=false) {
+  pendingCatches++;
+  changeProgress(counts=>addCatch(counts,kind,zone,byHand,inRainstorm),()=>{
+    pendingCatches--;
     if (confettiMilestones.has(score)) celebrateMilestone();
-    if (debugPanel.open) showProgression();
+    if (debugPanel.open) {
+      showHatQuests();
+      showProgression();
+    }
   });
 }
 
 function catchFish(f,opening=null) {
   if (paused || !fish.delete(f)) return;
   f.button.remove();
-  recordCatch(f.kind);
+  recordCatch(f.kind,questCatchZone(f,height,sprite),!opening,!!f.rainstorm);
+  resolveStormFish(f,true);
   const x = opening ? Math.max(opening.current.x-opening.halfWidth,Math.min(opening.current.x+opening.halfWidth,f.x)) : f.x;
   const y = opening ? opening.current.y-opening.halfHeight : f.y;
   if (f.flying) f.light.end=activeTime;
   playCatchEffect(f.kind,x,y,opening,f.depth);
 }
 
-function playCatchEffect(kind,x,y,rim,depth) {
-  if (kind==='rain') {
-    splashWater(x,y,rim,depth);
+function playCatchEffect(kind,x,y,rim,depth,scene=pondCatch) {
+  const {pops,feathers,sprite,activeTime}=scene;
+  if (kind==='lightning') {
+    scatterCrackles(x,y,depth,scene);
+  } else if (kind==='rain') {
+    splashWater(x,y,rim,depth,scene);
   } else if (kind==='cloud' || kind==='rainbow' || kind==='golden') {
-    scatterSparkles(x,y,{cloud:kind==='cloud',rainbow:kind==='rainbow'},rim);
+    scatterSparkles(x,y,{cloud:kind==='cloud',rainbow:kind==='rainbow'},rim,depth,scene);
   } else {
-    pops.push({x,y,age:0});
+    pops.push({x,y,depth,age:0});
     if (kind==='flying') {
       const phase=Math.random()*Math.PI*2;
       const frontParity=rim ? Math.floor(Math.random()*2) : -1;
@@ -300,7 +339,7 @@ function playCatchEffect(kind,x,y,rim,depth) {
         const fraction=(i+Math.random()*.65)/14;
         const angle=rim ? -Math.PI/2+(fraction-.5)*1.95 : phase+fraction*Math.PI*2;
         const origin=catchParticleOrigin(x,y,rim,i,14,sprite*.46);
-        feathers.push({...origin,angle,basket:!!rim,front:i%2===frontParity,reach:.84+Math.random()*1.38,born:activeTime,
+        feathers.push({...origin,depth,angle,basket:!!rim,front:i%2===frontParity,reach:.84+Math.random()*1.38,born:activeTime,
           phase:Math.random()*Math.PI*2,turn:(Math.random()<.5?-1:1)*(.85+Math.random()*.85),
           scale:.72+Math.random()*.53,life:870+Math.random()*360});
       }
@@ -309,26 +348,93 @@ function playCatchEffect(kind,x,y,rim,depth) {
 }
 
 function updateBasket() {
-  basket.setAvailable(settings.basketEnabled && sessionProgress.rain >= settings.basketRainThreshold);
+  basket.setAvailable(settings.basketEnabled && sessionProgress.player.basketUnlocked);
+}
+
+const scores=count.parentElement;
+const scoreKinds=fishKinds.slice(1);
+const scoreLabels=scoreKinds.map(kind=>document.getElementById(kind==='golden' ? 'gold-count' : kind+'-count'));
+function appendScorePair(row,first,second) {
+  row.append(first);
+  if (!second) return;
+  const dot=document.createElement('span');
+  dot.className='score-dot';
+  dot.setAttribute('aria-hidden','true');
+  dot.textContent='·';
+  row.append(dot,second);
+}
+
+// Reserve two four-digit labels in the normal counter font, including the dot
+// and its spacing. The sample stays independent of the chosen layout.
+const scoreSample=document.createElement('span');
+scoreSample.className='score-sample';
+scoreSample.setAttribute('aria-hidden','true');
+const longestKind=fishKinds.reduce((a,b)=>a.length>=b.length ? a : b);
+const sampleLabel='8888 '+longestKind+' fish';
+const singleSample=document.createElement('span');
+singleSample.textContent=sampleLabel;
+appendScorePair(scoreSample,singleSample,singleSample.cloneNode(true));
+scores.append(scoreSample);
+
+// Compare both layouts at the precision used for display. If even the
+// shorter layout needs extra height, keep the labels readable at 14px.
+function fitCounters(n,baseSize,availableWidth,availableHeight,gap,singleWidth,pairWidth) {
+  const minimum=14;
+  const fit=(rows,measuredWidth)=>{
+    const size=Math.min(baseSize,baseSize*availableWidth/measuredWidth,availableHeight/rows-gap);
+    return Math.max(minimum,Math.floor(size*10)/10);
+  };
+  const single=fit(n,singleWidth);
+  const pair=fit(Math.ceil(n/2),pairWidth);
+  const paired=n>=2 && pair>single;
+  return {paired,size:paired ? pair : single};
+}
+
+let visibleScoreCount=0;
+function updateCounterLayout() {
+  if (!visibleScoreCount || !scores.clientWidth) return;
+  const style=getComputedStyle(scores);
+  const availableHeight=height*.4-scores.offsetTop-count.getBoundingClientRect().height;
+  const {paired,size}=fitCounters(visibleScoreCount,parseFloat(style.fontSize),scores.clientWidth,
+    availableHeight,parseFloat(style.rowGap),singleSample.getBoundingClientRect().width,
+    scoreSample.getBoundingClientRect().width);
+  scores.style.setProperty('--label-size',size+'px');
+  scores.classList.toggle('paired',paired);
+}
+
+function groupCounters() {
+  const labels=scoreLabels.filter(node=>!node.hidden);
+  visibleScoreCount=labels.length;
+  for (const node of scoreLabels) if (node.hidden) scores.append(node);
+  for (const row of scores.querySelectorAll('.score-row')) row.remove();
+  for (let i=0;i<labels.length;i+=2) {
+    const row=document.createElement('div');
+    row.className='score-row';
+    appendScorePair(row,labels[i],labels[i+1]);
+    scores.append(row);
+  }
+  updateCounterLayout();
 }
 
 function renderCounters() {
-  count.textContent = `${score} fish`;
-  goldCount.textContent = `${goldenScore} golden fish`;
-  goldCount.hidden = goldenScore === 0;
-  rainbowCount.textContent = rainbowScore+' rainbow fish';
-  rainbowCount.hidden = rainbowScore === 0;
-  cloudCount.textContent = cloudScore+' cloud fish';
-  cloudCount.hidden = cloudScore === 0;
-  flyingCount.textContent = flyingScore+' flying fish';
-  flyingCount.hidden = flyingScore === 0;
-  for (const kind of ['rain','lightning']) {
-    const output = document.getElementById(kind+'-count');
-    output.textContent = sessionProgress[kind]+' '+kind+' fish';
-    output.hidden = sessionProgress[kind]===0;
+  const total=score+' fish';
+  if (count.textContent!==total) count.textContent=total;
+  let regroup=false;
+  for (let i=0;i<scoreLabels.length;i++) {
+    const output=scoreLabels[i],kind=scoreKinds[i],n=sessionProgress[kind];
+    const text=n+' '+kind+' fish';
+    if (output.textContent!==text) output.textContent=text;
+    if (output.hidden!==(n===0)) {
+      output.hidden=n===0;
+      regroup=true;
+    }
   }
+  if (regroup) groupCounters();
   updateBasket();
   updatePauseUnlock();
+  updateMenu();
+  if (strike) updateStrikeMargin();
+  if (document.querySelector('#debug').open) highlightSaleMinimums();
 }
 
 function fishPosition(f,age,width,height,sprite) {
@@ -336,9 +442,10 @@ function fishPosition(f,age,width,height,sprite) {
   const line=f.cloud ? Infinity : f.depth*height;
   let y, across=t, tilt=(1-2*t)*38;
   if (f.kind==='rain') {
-    const top = -sprite*.65;
-    y=top+(line+sprite*.5-top)*t;
-    tilt=-Math.atan2(line+sprite*.5-top,Math.abs(f.travel)*width)*180/Math.PI;
+    const top = -sprite*rainEntry;
+    const fall=line+sprite*rainExit-top;
+    y=top+fall*t;
+    tilt=-Math.atan2(fall,Math.abs(f.travel)*width)*180/Math.PI;
   } else if (f.flying) {
     const rise = f.launchSpeed*age + .5*f.upwardAcceleration*age*age;
     y=line+sprite*.45-height*rise;
@@ -355,17 +462,54 @@ function fishPosition(f,age,width,height,sprite) {
   } else if (f.rainbow) {
     // Approach and leave the visible arc vertically at its two splash points.
     const submerged=sprite*.45, radius=Math.max(1,f.peakHeight*height-submerged);
-    const pathDistance=t*(2*submerged+Math.PI*radius)-submerged;
-    const angle=Math.max(0,Math.min(Math.PI,pathDistance/radius));
+    // Nested rainbows share a clock so both cross the water at the same
+    // point in their flight, even though the inner fish travels less distance.
+    const timingRadius=f.outerPeak ? Math.max(1,f.outerPeak*height-submerged) : radius;
+    const pathDistance=t*(2*submerged+Math.PI*timingRadius)-submerged;
+    const angle=Math.max(0,Math.min(Math.PI,pathDistance/timingRadius));
     const sin=Math.sin(angle), cos=Math.cos(angle);
     across=(1-cos)/2;
-    const aboveSurface=Math.min(pathDistance,Math.PI*radius-pathDistance,radius*sin);
+    const aboveSurface=Math.min(pathDistance,Math.PI*timingRadius-pathDistance,radius*sin);
     y=line-aboveSurface;
     tilt=Math.atan2(radius*cos,Math.abs(f.travel)*width*sin/2)*180/Math.PI;
   } else {
     y=line+sprite*.45-4*f.peakHeight*height*t*(1-t);
   }
   return {x:(f.start+f.travel*across)*width,y,tilt,line};
+}
+
+// Scale the inner arc's cutoff so both fish stop accepting catches together.
+function waterCutoff(f,height,sprite) {
+  const ratio=f.outerPeak ? (f.peakHeight*height-sprite*.45)/(f.outerPeak*height-sprite*.45) : 1;
+  return f.depth*height-sprite*.32*ratio;
+}
+
+// Fractions of each fish's vertical path, measured from its center.
+const questWindows={jumpPeak:.05,cloudEdge:.15,waterEscape:.15,flyingEscape:.10};
+function questZones(f,height,sprite) {
+  const water=f.depth*height;
+  if (f.flying) return [{name:'escape',top:-sprite*.72,bottom:water*questWindows.flyingEscape}];
+  if (f.cloud) {
+    const dip=fishPosition(f,f.duration/2,1,height,sprite).y;
+    return [{name:'cloudPeak',top:-sprite*.36,bottom:dip*questWindows.cloudEdge}];
+  }
+  if (f.kind!=='normal' && f.kind!=='golden' && f.kind!=='rainbow') return [];
+  const peak=fishPosition(f,f.duration/2,1,height,sprite).y;
+  const zones=[{name:'peak',top:peak,bottom:peak+(water-peak)*questWindows.jumpPeak}];
+  if (f.kind!=='normal') {
+    // The fish stops accepting taps a little before its center hits the water.
+    const bottom=waterCutoff(f,height,sprite);
+    zones.push({name:'escape',top:bottom-(bottom-peak)*questWindows.waterEscape,bottom,descending:true});
+  }
+  return zones;
+}
+
+function questCatchZone(f,height,sprite,zones=questZones(f,height,sprite)) {
+  for (const zone of zones) {
+    if (zone.descending && f.age<=f.duration/2) continue;
+    if (f.y>=zone.top && f.y<=zone.bottom) return zone.name;
+  }
+  return null;
 }
 
 function flyingDuration(f,height,sprite) {
@@ -385,17 +529,64 @@ function rainbowArc(roll,span,width,height,sprite) {
   return {peakHeight,distance};
 }
 
+function doubleRainbowPaths(width,height,sprite) {
+  // The arcs pass behind the scores. Only the pond edges limit their size.
+  const submerged=sprite*.45;
+  const outer=Math.max(1,Math.min((width-sprite)/2,maxPeak*height-submerged));
+  const center=.5+(Math.random()-.5)*Math.max(0,width-sprite-2*outer)/width;
+  const depth=highestOrigin+(lowestOrigin-highestOrigin)*Math.random();
+  const gap=Math.min(sprite*1.1,outer*.55);
+  const outerPeak=(outer+submerged)/height;
+  const duration=Math.sqrt(8*outerPeak/gravity);
+  const direction=Math.random()<.5 ? -1 : 1;
+  return [outer-gap,outer].map(radius=>{
+    const travel=direction*2*radius/width;
+    return {start:center-travel/2,travel,depth,peakHeight:(radius+submerged)/height,outerPeak,duration,
+      reverseRainbow:radius===outer};
+  });
+}
+
+function cloudPath(direction,edge,span) {
+  let distance=span*(.24+Math.random()*.4);
+  let dipMargin=.055+Math.random()*.20;
+  const stageBox=stage.getBoundingClientRect();
+  const apexY=stageBox.top+(highestOrigin-maxPeak+dipMargin)*height+sprite*.45;
+  const clearance=sprite/2+4;
+  let left=1, right=0, scoresBottom=stageBox.top;
+  for (const counter of [count,...scoreLabels]) {
+    const box=counter.getBoundingClientRect();
+    if (!box.width || !box.height) continue;
+    scoresBottom=Math.max(scoresBottom,box.bottom);
+    if (apexY+clearance<box.top || apexY-clearance>box.bottom) continue;
+    left=Math.min(left,(box.left-stageBox.left-clearance)/width);
+    right=Math.max(right,(box.right-stageBox.left+clearance)/width);
+  }
+
+  // The cloud turns halfway across its path. Leave room on both sides for its flight.
+  let margin=edge+distance/2;
+  let center;
+  if (left<right && (left>edge || right<1-edge)) {
+    const sideRoom=Math.max(left-edge,1-edge-right);
+    margin=Math.min(margin,edge+sideRoom*.9);
+    distance=2*(margin-edge);
+    const leftRoom=Math.max(0,Math.min(left,1-margin)-margin);
+    const rightStart=Math.max(right,margin);
+    const roll=Math.random()*(leftRoom+Math.max(0,1-margin-rightStart));
+    center=roll<leftRoom ? margin+roll : rightStart+roll-leftRoom;
+  } else {
+    center=margin+Math.random()*(1-2*margin);
+    // On narrow screens a long counter can fill the whole available row.
+    if (left<right) dipMargin+=(scoresBottom+clearance-apexY)/height;
+  }
+  return {start:center-direction*distance/2,travel:direction*distance,dipMargin,
+    duration:settings.cloudMinFlightSeconds+Math.random()*(settings.cloudMaxFlightSeconds-settings.cloudMinFlightSeconds)};
+}
+
 function jumpPath(rainbow,golden,cloud) {
   const direction = Math.random()<.5 ? -1 : 1;
   const edge = Math.min(.2,sprite/(2*width));
   const span = 1-2*edge;
-  if (cloud) {
-    const distance = span*(.24+Math.random()*.4);
-    const left = edge+Math.random()*(span-distance);
-    return {start:direction>0 ? left : left+distance,travel:direction*distance,
-      dipMargin:.055+Math.random()*.15,duration:settings.cloudMinFlightSeconds+
-        Math.random()*(settings.cloudMaxFlightSeconds-settings.cloudMinFlightSeconds)};
-  }
+  if (cloud) return cloudPath(direction,edge,span);
   if (rainbow) {
     const heightRoll=Math.random();
     const {peakHeight,distance}=rainbowArc(heightRoll,span,width,height,sprite);
@@ -420,16 +611,19 @@ function jump(time=activeTime) {
   const cloud = !flying && rest < chances.cloud;
   const rainbow = !flying && !cloud && rest < chances.cloud+chances.rainbow;
   const golden = !flying && !cloud && !rainbow && rest < chances.cloud+chances.rainbow+chances.golden;
-  return launchFish(flying ? 'flying' : cloud ? 'cloud' : rainbow ? 'rainbow' : golden ? 'golden' : 'normal');
+  return launchFish(flying ? 'flying' : cloud ? 'cloud' : rainbow ? 'rainbow' : golden ? 'golden' : 'normal',0,null,time);
 }
 
-function launchFish(variant,age=0) {
+function launchFish(variant,age=0,plannedPath=null,launch=activeTime) {
   const flying=variant==='flying', cloud=variant==='cloud', rainbow=variant==='rainbow', golden=variant==='golden';
-  const path = jumpPath(rainbow,golden,cloud);
-  const depth = highestOrigin+(lowestOrigin-highestOrigin)*Math.random();
+  const path = plannedPath ?? jumpPath(rainbow,golden,cloud);
+  const depth = path.depth ?? highestOrigin+(lowestOrigin-highestOrigin)*Math.random();
   const f = {kind:variant,golden,rainbow,cloud,flying,age,depth,...path,
     duration:path.duration ?? Math.sqrt(8*path.peakHeight/gravity),airborne:false,trailTimer:0};
   if (flying) {
+    // Leave a full sprite width beyond each edge of the fish at launch.
+    const sideClearance=Math.min(.5,1.5*sprite/width);
+    f.start=Math.max(sideClearance,Math.min(1-sideClearance,f.start));
     const jumpSpeed = Math.sqrt(2*gravity*path.peakHeight);
     const slowest = Math.sqrt(2*gravity*minPeak);
     const fastest = Math.sqrt(2*gravity*maxPeak);
@@ -441,29 +635,40 @@ function launchFish(variant,age=0) {
     f.duration = Infinity; // Flight ends when the wings have cleared the screen.
   }
   if(!cloud && age === 0) ripples.push({x:f.start,y:f.depth,age:0});
-  return addFish(f);
+  return addFish(f,launch);
 }
 
-function addFish(f) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'fish '+f.kind;
-  button.setAttribute('aria-label',f.kind==='normal' ? 'Catch fish' : 'Catch '+f.kind+' fish');
+// The water contact sets the depth for the entire flight.
+function pondLayer(depth) {
+  return 2*Math.round(depth*100000);
+}
+
+function fishArtwork(kind) {
   const art=document.createElement('span');
   art.className='fish-art';
-  button.append(art);
-  f.art=art;
-  if (f.cloud || f.kind==='rain') {
-    art.append(document.querySelector('#'+f.kind+'-sprite').content.cloneNode(true));
+  if (kind==='cloud' || kind==='rain') {
+    art.append(document.querySelector('#'+kind+'-sprite').content.cloneNode(true));
   } else {
     const icon = document.createElement('img');
     icon.src = 'fish.png';
     icon.alt = '';
     icon.draggable = false;
     art.append(icon);
-    if (f.flying) art.append(document.querySelector('#flying-wings').content.cloneNode(true));
+    if (kind==='flying') art.append(document.querySelector('#flying-wings').content.cloneNode(true));
   }
+  return art;
+}
+
+function addFish(f,launch=activeTime) {
+  trackStormFish(f,launch);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'fish '+f.kind;
+  button.setAttribute('aria-label',f.kind==='normal' ? 'Catch fish' : 'Catch '+f.kind+' fish');
+  f.art=fishArtwork(f.kind);
+  button.append(f.art);
   f.button = button;
+  button.style.zIndex=pondLayer(f.depth);
   school.append(button);
   fish.add(f);
   button.addEventListener('click',event=>{
@@ -501,6 +706,7 @@ function outlineDistance(f,x,y,margin) {
   const py = 50+(dy*Math.cos(angle)-facing*dx*Math.sin(angle))*scale;
   const path = catchOutline(f);
   if (catchGeometry.isPointInPath(path,px,py)) return 0;
+  if (!margin) return Infinity;
   catchGeometry.lineWidth = 2*margin*scale;
   if (!catchGeometry.isPointInStroke(path,px,py)) return Infinity;
   let lo = 0, hi = margin;
@@ -516,17 +722,22 @@ function outlineDistance(f,x,y,margin) {
 function catchTarget(x,y,pointerType) {
   if (!fish.size) return null;
   const target = document.elementFromPoint(x,y);
-  if (!school.contains(target)) return null;
+  // Keep the main counter tappable while letting catches through to a
+  // double rainbow or a fish in a top-edge quest zone.
+  const overCount=target===count;
+  if (!overCount && !school.contains(target)) return null;
+  if (target.closest('.bolt')) return null;
   const direct = target.closest('.fish');
-  const margin = pointerType==='touch' ? settings.touchCatchMargin : settings.mouseCatchMargin;
+  const margin = (pointerType==='touch' ? settings.touchCatchMargin : settings.mouseCatchMargin)+hatMargin();
   const pondTop = stage.getBoundingClientRect().top;
   let nearest = null, distance = Infinity;
   for (const f of fish) {
     if (!f.airborne) continue;
+    if (overCount && !f.outerPeak && (!(f.flying || f.cloud) || !questCatchZone(f,height,sprite))) continue;
     if (f.button===direct) return f;
-    if (margin===0 || (!f.cloud && y>pondTop+f.depth*height)) continue;
+    if ((!overCount && margin===0) || (!f.cloud && y>pondTop+f.depth*height)) continue;
     const d = outlineDistance(f,x,y,margin);
-    if (d<distance) { nearest = f; distance = d; }
+    if (d<distance || (nearest && d===distance && f.depth>=nearest.depth)) { nearest = f; distance = d; }
   }
   return nearest;
 }
@@ -548,48 +759,70 @@ school.addEventListener('pointermove',event=>{
 school.addEventListener('pointerleave',clearCatchCursor);
 school.addEventListener('pointercancel',clearCatchCursor);
 window.addEventListener('blur',clearCatchCursor);
-school.addEventListener('pointerdown',event=>{
-  if (event.button!==0) return;
+function handleCatchPress(event) {
+  if (paused || event.button!==0) return;
   const target = catchTarget(event.clientX,event.clientY,event.pointerType);
   if (target) catchFish(target);
   if (event.pointerType==='touch') clearCatchCursor();
   else updateCatchCursor();
-});
+}
+school.addEventListener('pointerdown',handleCatchPress);
+count.addEventListener('pointerdown',handleCatchPress);
 
-const hitboxLayer = document.querySelector('#hitboxes');
-const hitboxInk = hitboxLayer.getContext('2d');
 function drawCatchHitboxes() {
-  if (hitboxLayer.hidden===settings.showCatchHitboxes) hitboxLayer.hidden = !settings.showCatchHitboxes;
-  if (hitboxLayer.hidden) return;
-  if (hitboxLayer.width!==width) hitboxLayer.width = width;
-  if (hitboxLayer.height!==height) hitboxLayer.height = height;
-  hitboxInk.clearRect(0,0,width,height);
-  const zones = [
-    {margin:settings.mouseCatchMargin,color:'#00827f'},
-    {margin:settings.touchCatchMargin,color:'#dc9200'}
-  ].sort((a,b)=>b.margin-a.margin);
+  school.classList.toggle('show-hitboxes',settings.showCatchHitboxes);
+  if (!settings.showCatchHitboxes) return;
+  if (strike) {
+    for (const piece of strike.pieces) {
+      if (piece.caught || piece.zone) continue;
+      const ns=strike.zones.namespaceURI;
+      const zone=document.createElementNS(ns,'g');
+      const channel=document.createElementNS(ns,'path');
+      channel.classList.add('zone-line');
+      channel.setAttribute('d',piece.hit.getAttribute('d'));
+      const body=document.createElementNS(ns,'use');
+      body.setAttribute('href','#emoji-outline');
+      body.setAttribute('transform',piece.body.getAttribute('transform'));
+      zone.append(channel,body);
+      if (piece.margin) {
+        const outline=piece.margin.cloneNode();
+        outline.removeAttribute('class');
+        outline.removeAttribute('data-piece');
+        zone.append(outline);
+      }
+      strike.zones.append(zone);
+      piece.zone=zone;
+    }
+  }
+  const mouse=settings.mouseCatchMargin+hatMargin(), touch=settings.touchCatchMargin+hatMargin();
+  const key=[mouse,touch,sprite].join('/');
   for (const f of fish) {
-    if (!f.airborne) continue;
-    const path = catchOutline(f);
-    hitboxInk.save();
-    hitboxInk.beginPath();
-    hitboxInk.rect(0,0,width,f.cloud ? height : f.depth*height);
-    hitboxInk.clip();
-    hitboxInk.translate(Math.round(f.x-sprite/2)+sprite/2,Math.round(f.y-sprite/2)+sprite/2);
-    hitboxInk.scale(f.travel>0 ? -1 : 1,1);
-    hitboxInk.rotate(f.tilt*Math.PI/180);
-    hitboxInk.scale(sprite/100,sprite/100);
-    hitboxInk.translate(-50,-50);
-    hitboxInk.lineJoin = 'round';
-    for (const {margin,color} of zones) {
-      hitboxInk.fillStyle = hitboxInk.strokeStyle = color;
-      hitboxInk.fill(path);
-      if (margin>0) {
-        hitboxInk.lineWidth = 2*margin*100/sprite;
-        hitboxInk.stroke(path);
+    if (f.hitboxKey===key) continue;
+    if (!f.hitbox) {
+      f.hitbox=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      f.hitbox.setAttribute('viewBox','0 0 100 100');
+      f.hitbox.setAttribute('aria-hidden','true');
+      f.hitbox.classList.add('catch-zone');
+      f.art.append(f.hitbox);
+    }
+    const layers=[[mouse,'#00827f'],[touch,'#dc9200']].sort((a,b)=>b[0]-a[0]);
+    const ids=f.cloud ? ['cloud-outline'] : f.flying ? ['emoji-outline','wing-outline'] : ['emoji-outline'];
+    f.hitbox.replaceChildren();
+    for (const [margin,color] of layers) {
+      for (const id of ids) {
+        // Clone the actual silhouette so its own paint doesn't override the debug colors.
+        const path=document.querySelector('#'+id).cloneNode(false);
+        path.removeAttribute('id');
+        if (f.cloud) path.setAttribute('transform',document.querySelector('#cloud-fish-art').getAttribute('transform'));
+        path.setAttribute('fill',color);
+        path.setAttribute('stroke',color);
+        path.setAttribute('vector-effect','non-scaling-stroke');
+        path.setAttribute('stroke-width',2*margin);
+        path.setAttribute('stroke-linejoin','round');
+        f.hitbox.append(path);
       }
     }
-    hitboxInk.restore();
+    f.hitboxKey=key;
   }
 }
 
@@ -599,35 +832,39 @@ function drawRipples(dt) {
     r.age+=dt;
     const t=r.age/1100;
     if(t>=1) { ripples.splice(i,1); continue; }
+    const ink=brush;
     const x=Math.round(r.x*effects.width), y=Math.round(r.y*effects.height);
     const rx=Math.round(3+t*10), ry=Math.round(1+t*2);
-    brush.fillStyle='#f4f4d8';
-    brush.globalAlpha=1-t;
-    brush.fillRect(x-rx+3,y-ry,rx*2-6,1);
-    brush.fillRect(x-rx+3,y+ry,rx*2-6,1);
-    brush.fillRect(x-rx,y-1,2,2);
-    brush.fillRect(x+rx-2,y-1,2,2);
+    ink.fillStyle='#f4f4d8';
+    ink.globalAlpha=1-t;
+    ink.fillRect(x-rx+3,y-ry,rx*2-6,1);
+    ink.fillRect(x-rx+3,y+ry,rx*2-6,1);
+    ink.fillRect(x-rx,y-1,2,2);
+    ink.fillRect(x+rx-2,y-1,2,2);
     if(t<.45) {
       const lift=Math.round(5*Math.sin(Math.PI*t/.45));
-      brush.fillRect(x-rx,y-2-lift,1,2);
-      brush.fillRect(x+rx+2,y-3-lift,1,2);
+      ink.fillRect(x-rx,y-2-lift,1,2);
+      ink.fillRect(x+rx+2,y-3-lift,1,2);
     }
   }
   brush.globalAlpha=1;
 }
 
-function drawPops(dt) {
+function drawPops(dt,scene=pondCatch) {
+  const {pops,brush,effects,width,height}=scene;
   for(let i=pops.length-1;i>=0;i--) {
     const pop=pops[i];
     pop.age+=dt;
     if(pop.age>=180) { pops.splice(i,1); continue; }
+    const ink=brush;
+    ink.globalAlpha=1;
     const x=Math.round(pop.x*effects.width/width);
     const y=Math.round(pop.y*effects.height/height);
-    brush.fillStyle='#38554f';
+    ink.fillStyle='#38554f';
     for(const [dx,dy] of popRays) {
       const start=dx===0 || dy===0 ? 5 : 3;
       for(let step=start;step<start+3;step++) {
-        brush.fillRect(x+dx*step,y+dy*step,1,1);
+        ink.fillRect(x+dx*step,y+dy*step,1,1);
       }
     }
   }
@@ -648,7 +885,8 @@ function catchParticleOrigin(x,y,rim,i,count,span=sprite*(rim ? .92 : .72)) {
   return {x:x+Math.cos(angle)*radius,y:y+Math.sin(angle)*radius*2/3};
 }
 
-function scatterSparkles(x,y,{rainbow,cloud},rim=null) {
+function scatterSparkles(x,y,{rainbow,cloud},rim,depth,scene) {
+  const {sprite,activeTime,catchParticles}=scene;
   const offset = Math.random()*Math.PI*2;
   const colors = rainbow ? rainbowColors : ['#fff2b8','#ffdf85','#f4c568'];
   const golden=!rainbow && !cloud;
@@ -676,7 +914,7 @@ function scatterSparkles(x,y,{rainbow,cloud},rim=null) {
     // Interleave short glints with longer flakes around the impact.
     const reachRank=golden ? ((firstReach+7*i)%amount+Math.random())/amount : 0;
     const particle = {
-      ...origin, dx:Math.cos(angle), dy:Math.sin(angle),
+      ...origin, depth, dx:Math.cos(angle), dy:Math.sin(angle),
       reach:sprite*.60*(rainbow ? .6+Math.random()*2.1 : .08+1.45*reachRank),
       front:i%2===frontParity,
       rainbow, color:colors[i%colors.length], glint:i%(rainbow ? 2 : 4)===0,
@@ -691,14 +929,7 @@ function scatterSparkles(x,y,{rainbow,cloud},rim=null) {
       particle.dy=cloudRise*sprite*expansion;
       particle.lifetime=cloudPuffLifetime;
       particle.puff = 2.5+Math.random()*1.55;
-      particle.lobes = [];
-      const count = 3+Math.floor(Math.random()*3);
-      const rotation = Math.random()*2*Math.PI;
-      for (let j=0;j<count;j++) {
-        const a = rotation+(j+Math.random()*.35)*2*Math.PI/count;
-        const offset = .48+Math.random()*.35;
-        particle.lobes.push({x:Math.cos(a)*offset,y:Math.sin(a)*offset,r:.62+Math.random()*.43});
-      }
+      particle.lobes = makePuffLobes();
     }
     if (rim) {
       particle.source = rim.current;
@@ -711,7 +942,8 @@ function scatterSparkles(x,y,{rainbow,cloud},rim=null) {
   }
 }
 
-function drawCatchParticles(dt,frontPixels) {
+function drawCatchParticles(dt,frontPixels,scene=pondCatch) {
+  const {catchParticles,activeTime,sprite,effects,width,height,brush,materials}=scene;
   for(let i=catchParticles.length-1;i>=0;i--) {
     const p = catchParticles[i];
     if (p.source) {
@@ -743,30 +975,54 @@ function drawCatchParticles(dt,frontPixels) {
     }
     const x = Math.round(px*effects.width/width);
     const y = Math.round(py*effects.height/height);
-    paintCatchParticle(brush,p,t,x,y);
-    if (frontPixels && p.front) paintCatchParticle(frontPixels,p,t,x,y);
+    paintCatchParticle(brush,p,t,x,y,materials.cloud);
+    if (frontPixels && p.front) paintCatchParticle(frontPixels,p,t,x,y,materials.cloud);
   }
   brush.globalAlpha=1;
 }
 
-function paintCatchParticle(ink,p,t,x,y) {
+function makePuffLobes() {
+  const lobes=[];
+  const count=3+Math.floor(Math.random()*3);
+  const rotation=Math.random()*2*Math.PI;
+  for (let j=0;j<count;j++) {
+    const a=rotation+(j+Math.random()*.35)*2*Math.PI/count;
+    const offset=.48+Math.random()*.35;
+    lobes.push({x:Math.cos(a)*offset,y:Math.sin(a)*offset,r:.62+Math.random()*.43});
+  }
+  if (count===3 && lobes.filter(lobe=>lobe.y<0).length===2) {
+    // Pair the lone lower lobe under the two upper lobes for a fuller base.
+    const lower=lobes.find(lobe=>lobe.y>=0);
+    const center=lower.x*.5;
+    lower.x=center-.5;
+    lower.y*=.85;
+    lobes.push({x:center+.5,y:lower.y,r:lower.r});
+  }
+  return lobes;
+}
+
+function paintPuff(ink,lobes,x,y,r,shadow,light) {
+  for (const highlight of [false,true]) {
+    ink.fillStyle = highlight ? light : shadow;
+    ink.beginPath();
+    ink.arc(x,y-(highlight ? .22*r : 0),r*.74,0,Math.PI*2);
+    for (const lobe of lobes) {
+      const cx=x+lobe.x*r, cy=y+lobe.y*r-(highlight ? .22*r : 0);
+      const radius=lobe.r*r*(highlight ? .87 : 1);
+      ink.moveTo(cx+radius,cy);
+      ink.arc(cx,cy,radius,0,Math.PI*2);
+    }
+    ink.fill();
+  }
+}
+
+function paintCatchParticle(ink,p,t,x,y,cloudColors) {
   ink.globalAlpha = Math.min(1,(1-t)*4);
   if (p.puff) {
     const r = p.puff*(.8+.45*(1-(1-t*cloudPuffMotionFraction)**3));
     const fade=Math.min(1,(1-t)/.6);
     ink.globalAlpha = .84*fade*fade*(3-2*fade);
-    for (const highlight of [false,true]) {
-      ink.fillStyle = highlight ? materials.cloud[3] : materials.cloud[1];
-      ink.beginPath();
-      ink.arc(x,y-(highlight ? .22*r : 0),r*.74,0,Math.PI*2);
-      for (const lobe of p.lobes) {
-        const cx=x+lobe.x*r, cy=y+lobe.y*r-(highlight ? .22*r : 0);
-        const radius=lobe.r*r*(highlight ? .87 : 1);
-        ink.moveTo(cx+radius,cy);
-        ink.arc(cx,cy,radius,0,Math.PI*2);
-      }
-      ink.fill();
-    }
+    paintPuff(ink,p.lobes,x,y,r,cloudColors[1],cloudColors[3]);
     return;
   }
   ink.fillStyle = !p.rainbow && t<.72 ? '#e4ba68' : p.color;
@@ -805,29 +1061,33 @@ function drawGoldTrails(dt) {
     p.age+=dt;
     const t=p.age/p.lifetime;
     if(t>=1) { trailSparkles.splice(i,1); continue; }
+    const ink=brush;
     const x=Math.round(p.x*effects.width/width), y=Math.round(p.y*effects.height/height);
-    brush.globalAlpha=1-t*t;
-    brush.fillStyle='#e6bc67';
+    ink.globalAlpha=1-t*t;
+    ink.fillStyle='#e6bc67';
     const radius=(p.glint ? 2 : 1)-(t>.75 ? 1 : 0);
     if(radius>0) {
-      brush.fillRect(x-radius,y,2*radius+1,1);
-      brush.fillRect(x,y-radius,1,2*radius+1);
+      ink.fillRect(x-radius,y,2*radius+1,1);
+      ink.fillRect(x,y-radius,1,2*radius+1);
     }
-    brush.fillStyle='#fff1b3';
-    brush.fillRect(x,y,1,1);
+    ink.fillStyle='#fff1b3';
+    ink.fillRect(x,y,1,1);
   }
   brush.globalAlpha=1;
 }
 
 function leaveRainbowTrail(f,tilt) {
   // The silhouette's fins span 14.8% to 85.5% of the sprite height.
-  const halfSpan = sprite*.707/2;
+  // Invert the outer arc's stripe direction, leaving the two red edges facing.
+  const halfSpan = sprite*.707/2*(f.reverseRainbow ? -1 : 1);
   const line = f.depth*height;
   const rimSpan = Math.sign(f.travel)*halfSpan;
+  // Keep both arcs visible together through the final splash.
+  const born=f.trailHoldUntil ?? activeTime;
   if (f.y >= line) {
     if (f.lastTrailPoint && f.age >= f.duration/2) {
       const end = {x:(f.start+f.travel)*width,y:line,dx:-rimSpan,dy:0};
-      rainbowTrail.push({from:f.lastTrailPoint,to:end,born:activeTime});
+      rainbowTrail.push({from:f.lastTrailPoint,to:end,born});
       f.lastTrailPoint = null;
     }
     return;
@@ -835,28 +1095,34 @@ function leaveRainbowTrail(f,tilt) {
   const angle = tilt*Math.PI/180;
   const center = {x:f.x,y:f.y,dx:Math.sign(f.travel)*Math.sin(angle)*halfSpan,dy:Math.cos(angle)*halfSpan};
   const from = f.lastTrailPoint ?? {x:f.start*width,y:line,dx:rimSpan,dy:0};
-  rainbowTrail.push({from,to:center,born:activeTime});
+  rainbowTrail.push({from,to:center,born});
   f.lastTrailPoint = center;
 }
 
 function drawRainbowTrail() {
   const lifetime = rainbowTrailLifetime;
-  while (rainbowTrail.length && activeTime-rainbowTrail[0].born >= lifetime) rainbowTrail.shift();
   const sx = effects.width/width, sy = effects.height/height;
-  for (const {from,to,born} of rainbowTrail) {
-    brush.globalAlpha = Math.min(1,(1-(activeTime-born)/lifetime)/.8);
+  // Ordinary trails can expire before an earlier double. Compact in place.
+  let kept=0;
+  for (const segment of rainbowTrail) {
+    const {from,to,born}=segment;
+    if (activeTime-born>=lifetime) continue;
+    rainbowTrail[kept++]=segment;
+    const ink=brush;
+    ink.globalAlpha = Math.min(1,(1-(activeTime-born)/lifetime)/.8);
     for (let i=0;i<rainbowColors.length;i++) {
       const top = 2*i/rainbowColors.length-1;
       const bottom = 2*(i+1)/rainbowColors.length-1;
-      brush.fillStyle = rainbowColors[i];
-      brush.beginPath();
-      brush.moveTo(Math.round((from.x+from.dx*top)*sx),Math.round((from.y+from.dy*top)*sy));
-      brush.lineTo(Math.round((to.x+to.dx*top)*sx),Math.round((to.y+to.dy*top)*sy));
-      brush.lineTo(Math.round((to.x+to.dx*bottom)*sx),Math.round((to.y+to.dy*bottom)*sy));
-      brush.lineTo(Math.round((from.x+from.dx*bottom)*sx),Math.round((from.y+from.dy*bottom)*sy));
-      brush.fill();
+      ink.fillStyle = rainbowColors[i];
+      ink.beginPath();
+      ink.moveTo(Math.round((from.x+from.dx*top)*sx),Math.round((from.y+from.dy*top)*sy));
+      ink.lineTo(Math.round((to.x+to.dx*top)*sx),Math.round((to.y+to.dy*top)*sy));
+      ink.lineTo(Math.round((to.x+to.dx*bottom)*sx),Math.round((to.y+to.dy*bottom)*sy));
+      ink.lineTo(Math.round((from.x+from.dx*bottom)*sx),Math.round((from.y+from.dy*bottom)*sy));
+      ink.fill();
     }
   }
+  rainbowTrail.length=kept;
   brush.globalAlpha = 1;
 }
 
@@ -879,9 +1145,8 @@ const featherPoses=(()=>{
   }));
 })();
 
-function drawFeathers(front) {
-  const c=fineInk;
-  c.save(); c.imageSmoothingEnabled=false;
+function drawFeathers(front,scene=pondCatch) {
+  const {feathers,activeTime,sprite,fineInk}=scene;
   for (let i=feathers.length-1;i>=0;i--) {
     const p=feathers[i], t=(activeTime-p.born)/p.life;
     if (t>=1) { feathers.splice(i,1); continue; }
@@ -895,6 +1160,8 @@ function drawFeathers(front) {
     const pose=(Math.round((angle+.7*Math.sin(roll)+p.turn*t)*8/Math.PI)%16+16)%16;
     const face=Math.abs(Math.cos(roll)), tile=featherPoses[pose][face>.68?0:face>.30?1:2];
     const unit=Math.max(1,Math.min(1.5,Math.round(sprite*p.scale/35))), size=Math.round(tile.width*unit);
+    const c=fineInk;
+    c.save(); c.imageSmoothingEnabled=false;
     c.globalAlpha=Math.min(1,3.5*(1-t));
     c.drawImage(tile,Math.round(x-size/2),Math.round(y-size/2),size,size);
     if (front && p.front) {
@@ -902,8 +1169,8 @@ function drawFeathers(front) {
       front.drawImage(tile,Math.round(x-size/2),Math.round(y-size/2),size,size);
       front.globalAlpha=1;
     }
+    c.restore();
   }
-  c.restore();
 }
 
 let hadWideEffects=false;
@@ -922,11 +1189,13 @@ function frame(time) {
   }
   updateWeatherTint(elapsed);
   const opening = basket.sampleOpening(elapsed);
+  touchBasketLightning(opening);
+  updateBasketScorch(opening);
   for(const f of fish) {
     const previousX = f.x, previousY = f.y;
     const fishElapsed = f.firstFrameMs ?? elapsed;
     f.firstFrameMs = null;
-    f.age=Math.min(f.duration,f.age+fishElapsed*fishPace(f.kind)/1000);
+    f.age=Math.min(f.duration,f.age+fishElapsed*fishPace()/1000);
     const t=f.age/f.duration;
     const {x,y,tilt,line}=fishPosition(f,f.age,width,height,sprite);
     f.x=x;
@@ -937,13 +1206,15 @@ function frame(time) {
       continue;
     }
     if(t>=1 || (f.flying && f.y < -sprite*.72)) {
+      recordEscape();
+      resolveStormFish(f,false);
       if (f.flying) f.light.end=activeTime;
       if (!f.cloud && !f.flying) ripples.push({x:f.start+f.travel,y:f.depth,age:0});
       fish.delete(f);
       f.button.remove();
       continue;
     }
-    f.airborne=f.cloud ? f.y+sprite*.36>0 : f.y+sprite*.32<line;
+    f.airborne=f.cloud ? f.y+sprite*.36>0 : f.y<waterCutoff(f,height,sprite);
     leaveGoldTrail(f,dt,tilt);
     if (f.button.disabled===f.airborne) f.button.disabled=!f.airborne;
     const left=Math.round(f.x-sprite/2), top=Math.round(f.y-sprite/2);
@@ -963,7 +1234,7 @@ function frame(time) {
       brush.clearRect(x-13,y-8,29,12);
     }
   }
-  hadWideEffects=!!(pops.length || trailSparkles.length || rainbowTrail.length || catchParticles.length || confetti.length);
+  hadWideEffects=!!(pops.length || trailSparkles.length || rainbowTrail.length || catchParticles.length || confetti.length || basketSmoke.length);
   drawRipples(dt);
   drawWeatherSky();
   drawGoldTrails(dt);
@@ -972,6 +1243,7 @@ function frame(time) {
   drawCatchEffects(dt);
   drawConfetti();
   drawCatchHitboxes();
+  if (zoneInk) drawQuestZones();
   if (hoverPointer) updateCatchCursor();
   if (typeof refreshLiveStats==='function') refreshLiveStats();
   requestAnimationFrame(frame);
@@ -980,7 +1252,11 @@ setWeatherMaterials('clear');
 resize();
 applyProgress(readProgress());
 resetLulls(0);
+resetSwells(0);
 new ResizeObserver(resize).observe(stage);
+const scoreObserver=new ResizeObserver(updateCounterLayout);
+scoreObserver.observe(stage);
+scoreObserver.observe(scoreSample);
 window.addEventListener('resize',resize);
 document.addEventListener('visibilitychange',()=>{ previousTime=null; });
 requestAnimationFrame(frame);

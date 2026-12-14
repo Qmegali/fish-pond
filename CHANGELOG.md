@@ -1,5 +1,13 @@
 # Fish Pond changes
 
+## December 14, 2026
+
+- Added menu, selling fish, hats, and fish gallery
+- Adjusted basket movement range, desktop pickup behavior, and mobile resting position
+- Adjusted fish spawn behavior, movement, and rarity
+- Cleaned up fish sprites and visual effects
+- Improved support for different screen sizes
+
 ## December 10, 2026
 
 - The golden counter uses its base color, and the rainbow counter uses 120% saturation. These colors are fixed in the release stylesheet.

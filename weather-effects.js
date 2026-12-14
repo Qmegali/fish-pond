@@ -9,14 +9,79 @@ const basketArt=basketDrops.previousElementSibling;
 const frontPixels=document.createElement('canvas').getContext('2d');
 let hadBasketFront=false;
 
-function splashWater(x,y,rim,depth) {
+const basketScorchHoldMs=3000, basketRecoveryMs=2000;
+const basketSmoke=[];
+let scorchStart=null, nextSmokeAt=0, nextSmokeSide=-1, smokePuffsLeft=0;
+
+function scorchBasket() {
+  setBasketCharge(null);
+  scorchStart=activeTime;
+  nextSmokeAt=activeTime;
+  smokePuffsLeft=3;
+}
+
+function resetBasketLightning() {
+  setBasketCharge(null);
+  scorchStart=null;
+  basketSmoke.length=0;
+  basketArt.style.removeProperty('filter');
+}
+
+function updateBasketScorch(opening) {
+  if (scorchStart===null) return;
+  const recoveryAge=Math.max(0,activeTime-scorchStart-basketScorchHoldMs);
+  const remaining=1-recoveryAge/basketRecoveryMs;
+  if (remaining<=0) {
+    scorchStart=null;
+    basketArt.style.removeProperty('filter');
+    return;
+  }
+  basketArt.style.filter=`grayscale(${.85*remaining}) brightness(${1-.68*remaining})`;
+  if (!smokePuffsLeft || remaining<1 || activeTime<nextSmokeAt || basketButton.hidden) return;
+  const rim=opening || basket.dockedOpening();
+  const basketRect=basketArt.getBoundingClientRect();
+  const x=rim.current.x+nextSmokeSide*basketRect.width/4;
+  const scaleY=basketRect.height/basketArt.height;
+  const rimCenter=basketRim.top+basketRim.height/2;
+  const insideDepth=(basketBottom.top-rimCenter)*scaleY;
+  const lobes=makePuffLobes();
+  const bottomExtent=Math.max(.74,...lobes.map(lobe=>lobe.y+lobe.r));
+  const radius=4.5+Math.random()*1.25;
+  const puffDepth=bottomExtent*radius*height/effects.height;
+  const rise=insideDepth*.25+1.5*puffDepth+18+Math.random()*7;
+  // Emit inside the bowl. Its front wall hides the lower part as the smoke rises.
+  basketSmoke.push({x,y:rim.current.y+insideDepth*.25,bottomY:rim.current.y+insideDepth,
+    lobes,bottomExtent,radius,rise,
+    drift:(Math.random()-.5)*12,life:1600+Math.random()*350,born:activeTime});
+  nextSmokeSide=-nextSmokeSide;
+  smokePuffsLeft--;
+  nextSmokeAt=activeTime+1250+Math.random()*150;
+}
+
+function drawBasketSmoke() {
+  const sx=effects.width/width, sy=effects.height/height;
+  brush.save();
+  for (let i=basketSmoke.length-1;i>=0;i--) {
+    const puff=basketSmoke[i], t=(activeTime-puff.born)/puff.life;
+    if (t>=1) { basketSmoke.splice(i,1); continue; }
+    const x=Math.round((puff.x+puff.drift*Math.sin(t*Math.PI/2))*sx);
+    const radius=puff.radius*(.85+.4*t);
+    const y=Math.floor(Math.min((puff.y-puff.rise*t)*sy,puff.bottomY*sy-puff.bottomExtent*radius));
+    brush.globalAlpha=.88*(1-t*t);
+    paintPuff(brush,puff.lobes,x,y,radius,'#302c2a','#514b46');
+  }
+  brush.restore();
+}
+
+function splashWater(x,y,rim,depth,scene) {
+  const {splashes,activeTime,width,height,sprite}=scene;
   const count=rim ? 12 : 14, turn=Math.random()*2*Math.PI;
   const firstSpeed=Math.floor(Math.random()*count);
   const frontParity=Math.floor(Math.random()*2);
   // The caught fish's entry depth sets the surface under this splash.
   // Match the pond's visible gravity: flight time scales once for velocity, twice for acceleration.
-  const pace=fishPace('rain');
-  const fall=height*gravity*pace**2;
+  const pace=fishPace();
+  const fall=(scene.gallery ? 360 : height)*gravity*pace**2;
   const launchSpeed=Math.sqrt(fall*sprite);
   for (let i=0;i<count;i++) {
     const fraction=(i+.15+Math.random()*.7)/count;
@@ -28,19 +93,20 @@ function splashWater(x,y,rim,depth) {
       oy=rim.current.y-rim.halfHeight;
       angle=-Math.PI/2+1.05*(ox-x)/(sprite*.46);
     }
-    const waterY=Math.min(height,Math.max(depth*height,oy+sprite*.1));
+    const waterY=scene.gallery ? height+6 : Math.min(height,Math.max(depth*height,oy+sprite*.1));
     const speedRank=((firstSpeed+5*i)%count+Math.random())/count;
     const speed=launchSpeed*(.13+1.29*speedRank**.8);
     // A shared horizontal speed scale preserves left-to-right order across the rim.
     const vx=Math.cos(angle)*(rim ? launchSpeed : speed)*.83, vy=Math.sin(angle)*speed;
     const flight=(Math.sqrt(vy*vy+2*fall*Math.max(0,waterY-oy))-vy)/fall;
-    splashes.push({x:ox/width,y:oy/height,vx:vx/width,vy:vy/height,gravity:fall/height,
+    splashes.push({x:ox/width,y:oy/height,depth,vx:vx/width,vy:vy/height,gravity:fall/height,
       waterY:waterY/height,flight,born:activeTime,big:i%4===0,front:i%2===frontParity,
       trail:(.09+Math.random()*.055)/pace});
   }
 }
 
-function paintSplashStream(c,d,t,unit) {
+function paintSplashStream(c,d,t,unit,scene) {
+  const {width,height,materials}=scene;
   const start=Math.max(0,t-d.trail);
   const end=Math.min(d.flight,t);
   if (start>end) return;
@@ -59,14 +125,20 @@ function paintSplashStream(c,d,t,unit) {
   }
 }
 
-function drawSplashes(front) {
-  const c=fineInk, unit=Math.max(2,Math.round(width/pond.width));
+function drawSplashes(front,scene=pondCatch) {
+  const {pixel:unit,splashes,activeTime,fineInk,width,height,materials}=scene;
   for (let i=splashes.length-1;i>=0;i--) {
     const d=splashes[i], seconds=(activeTime-d.born)/1000;
+    const c=fineInk;
     const t=Math.min(seconds,d.flight);
     const x=Math.round((d.x+d.vx*t)*width/unit)*unit;
     if (seconds>=d.flight) {
       const phase=(seconds-d.flight)/.24;
+      if (scene.gallery) {
+        if (seconds>=d.flight+d.trail) { splashes.splice(i,1); continue; }
+        paintSplashStream(c,d,seconds,unit,scene);
+        continue;
+      }
       if (phase>=1 || x<0 || x>width) { splashes.splice(i,1); continue; }
       const y=Math.round(d.waterY*height/unit)*unit;
       const span=(1+Math.floor(phase*(d.big ? 4 : 3)))*unit;
@@ -74,12 +146,13 @@ function drawSplashes(front) {
       c.fillRect(x-span-unit,y,2*unit,unit); c.fillRect(x+span-unit,y,2*unit,unit);
       c.globalAlpha=1;
     }
-    paintSplashStream(c,d,seconds,unit);
-    if (front && d.front) paintSplashStream(front,d,seconds,unit);
+    paintSplashStream(c,d,seconds,unit,scene);
+    if (front && d.front) paintSplashStream(front,d,seconds,unit,scene);
   }
 }
 
-function scatterCrackles(x,y) {
+function scatterCrackles(x,y,depth,scene=pondCatch) {
+  const {sprite,activeTime,crackles}=scene;
   const arcs=[], turn=Math.random()*2*Math.PI;
   const count=10;
   for (let i=0;i<count;i++) {
@@ -100,7 +173,7 @@ function scatterCrackles(x,y) {
     }
     arcs.push({points,branch,forkAt,delay:Math.random()*12,life:305+Math.random()*80});
   }
-  crackles.push({x,y,born:activeTime,arcs});
+  crackles.push({x,y,depth,born:activeTime,arcs});
 }
 
 function pointOnArc(points,index) {
@@ -110,9 +183,9 @@ function pointOnArc(points,index) {
 }
 
 // Trace a growing section of a channel on the same square grid as the pond.
-function traceCurrent(points,from,to,pixel) {
+function traceCurrent(c,points,from,to,pixel) {
   if (to<=from) return;
-  const c=fineInk, end=pointOnArc(points,to);
+  const end=pointOnArc(points,to);
   let [x,y]=pointOnArc(points,from);
   c.beginPath();
   function segment(nx,ny) {
@@ -130,11 +203,12 @@ function traceCurrent(points,from,to,pixel) {
   c.fillStyle='#ffffec'; c.fill();
 }
 
-function drawCrackles() {
-  const c=fineInk, pixel=Math.max(2,Math.round(width/pond.width));
+function drawCrackles(scene=pondCatch) {
+  const {pixel,crackles,activeTime,sprite,fineInk}=scene;
   for (let i=crackles.length-1;i>=0;i--) {
     const burst=crackles[i], age=activeTime-burst.born;
     if (age>=415) { crackles.splice(i,1); continue; }
+    const c=fineInk;
     c.save();
     c.globalCompositeOperation='lighter';
     const secondBeat=Math.max(0,1-Math.abs(age-178)/92);
@@ -159,11 +233,11 @@ function drawCrackles() {
       const tail=last*Math.max(0,(t-.36)/.64);
       const charge=.40+.60*Math.min(1,Math.max(0,1-age/100)+pulse);
       c.globalAlpha=Math.min(1,t*32,(1-t)*5)*charge*settings.catchFlashPercent/100;
-      traceCurrent(arc.points,tail,head,pixel);
+      traceCurrent(c,arc.points,tail,head,pixel);
       const forkT=(head-arc.forkAt)/3;
       if (forkT>0) {
         const tip=arc.branch.length-1;
-        traceCurrent(arc.branch,tip*Math.max(0,(t-.68)/.32),tip*Math.min(1,forkT),pixel);
+        traceCurrent(c,arc.branch,tip*Math.max(0,(t-.68)/.32),tip*Math.min(1,forkT),pixel);
       }
     }
     c.restore();
@@ -206,6 +280,7 @@ function drawCatchEffects(dt) {
   }
   drawCatchParticles(dt,pixels);
   if (pixels) trayInk.drawImage(pixels.canvas,left/sx,top/sy,pixels.canvas.width/sx,pixels.canvas.height/sy);
+  if (basketSmoke.length) drawBasketSmoke();
   const hasFineEffects=!!(feathers.length || splashes.length || crackles.length);
   if (hadFineEffects || hasFineEffects) fineInk.clearRect(0,0,width,height);
   if (hasFineEffects) {

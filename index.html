@@ -2,19 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="only light">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d6ecd9">
   <title>Fish Pond</title>
   <style>
-    * { box-sizing: border-box; }
+    :root { color-scheme: only light; background-color: #cde5dd; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
     body { color: #253f37; font-family: "Courier New", monospace; }
-    main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: pinch-zoom; user-select: none; }
+    main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: pinch-zoom; }
+    main, main button, #menu-close, canvas, svg, img, .fish-window {
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    }
+    button { -webkit-appearance: none; appearance: none; }
     canvas { display: block; image-rendering: pixelated; }
     #pond, #school { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #school { isolation: isolate; }
     #school.can-catch { cursor: pointer; }
-    #hitboxes { position: absolute; inset: 0; pointer-events: none; opacity: .4; }
-    #hitboxes[hidden] { display: none; }
+    .catch-zone { display:none; position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; opacity:.42; z-index:2; }
+    .show-hitboxes .fish:enabled .catch-zone { display:block; }
+    .bolt-zones { display:none; fill:#00827f; opacity:.55; pointer-events:none; }
+    .show-hitboxes .bolt-zones { display:inline; }
+    .bolt .bolt-zones path { stroke:#00827f; pointer-events:none; }
+    .bolt .bolt-zones .zone-line { stroke-width:var(--hit-stroke,7px); }
     #frame-rate { position:absolute; z-index:4; bottom:max(.55rem,env(safe-area-inset-bottom)); left:.6rem; padding:.2rem .35rem; font:12px/1.3 monospace; color:#25453c; background:#faf9efed; pointer-events:none; }
     #live-stats { position: absolute; z-index: 2; left: .6rem; bottom: .6rem;
       max-width: calc(100% - 1.2rem); padding: .45rem .65rem; margin: 0;
@@ -25,23 +36,31 @@
     .scores {
       position: absolute;
       z-index: 1;
-      inset-inline: 0;
+      inset-inline: .75rem;
       top: max(6vh, env(safe-area-inset-top));
       display: grid;
       justify-items: center;
       gap: .3rem;
       text-align: center;
-      font: bold clamp(2.5rem, 6vw, 4.5rem)/1 "Courier New", monospace;
-      letter-spacing: -.055em;
+      font: bold clamp(1.125rem, 2.5vw, 1.75rem)/1 "Courier New", monospace;
+      letter-spacing: -.035em;
       pointer-events: none;
     }
-    #count { pointer-events: auto; touch-action: manipulation; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; cursor: default; }
-    #gold-count, #rainbow-count, #cloud-count, #flying-count {
-      font-size: clamp(1.125rem, 2.5vw, 1.75rem);
+    #count { font-size:clamp(2.5rem,6vw,4.5rem); letter-spacing:-.055em;
+      color:#253f37; pointer-events:auto; touch-action:manipulation; cursor:default; }
+    .score-row { display:contents; font-size:var(--label-size,inherit); letter-spacing:-.035em; }
+    .scores.paired .score-row, .score-sample {
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      gap:.44em;
       letter-spacing: -.035em;
     }
+    .score-sample { position:absolute; visibility:hidden; width:max-content; white-space:nowrap; }
+    /* Courier New's middle dot sits high and right of its cell center. */
+    .score-dot { transform:translate(-.2em,.12em) scale(1.9); }
+    .scores:not(.paired) .score-row .score-dot { display:none; }
     #flying-count { color: #456782; text-shadow: -1px 1px #fff7d4, -2px 2px #adc8d2; }
-    #rain-count, #lightning-count { font-size: clamp(1.125rem,2.5vw,1.75rem); letter-spacing: -.035em; }
     #rain-count { color: #1b6179; background: linear-gradient(#20677e 35%,#44899f 50%,#135871 65%);
       background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 1px #c4eceb); }
     #lightning-count { color: #fff5a5; -webkit-text-stroke: .08em #775823; paint-order: stroke fill;
@@ -52,37 +71,52 @@
     #front-cloud[hidden] { display: none; }
     #weather-sky, #fine-effects { image-rendering: auto; }
     #fine-effects { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    #pause { position: absolute; z-index: 4; top: max(.5rem,env(safe-area-inset-top)); left: max(.5rem,env(safe-area-inset-left));
-      width: 44px; height: 44px; display: grid; place-items: center; padding: 0; cursor: pointer; }
-    #pause, #debug { background: #f3f1dc; color: #253f37; border: 2px solid #49675b; border-radius: 5px; box-shadow: 0 4px 0 #49675b; }
-    #pause { -webkit-tap-highlight-color: transparent; }
-    #pause[hidden] { display:none; }
-    #pause:active { transform: translateY(2px); box-shadow: 0 2px 0 #49675b; }
+    #pause { left: max(.5rem,env(safe-area-inset-left)); }
+    #menu-button { right: max(.5rem,env(safe-area-inset-right)); }
+    #menu-button::before { content:''; width:20px; height:3px; background: currentColor; box-shadow:0 -7px,0 7px; }
+    #pause, #menu-button { position: absolute; z-index: 4; top: max(.5rem,env(safe-area-inset-top));
+      width: var(--corner-size, 44px); height: var(--corner-size, 44px); display: grid; place-items: center; padding: 0; cursor: pointer; }
+    #pause, #menu-button, #debug, .pond-menu { background: #f3f1dc; color: #253f37; border: 2px solid #49675b; border-radius: 5px; box-shadow: 0 4px 0 #49675b; }
+    #pause[hidden], #menu-button[hidden], .pond-menu [hidden] { display:none; }
+    #pause:active, #menu-button:active { transform: translateY(2px); box-shadow: 0 2px 0 #49675b; }
     #pause::before { content: ''; width: 12px; height: 16px; border-inline: 4px solid; box-sizing: border-box; }
     #pause.resume::before { width: 0; height: 0; border: solid transparent; border-width: 9px 0 9px 14px; border-left-color: currentColor; }
+    @media (min-width: 560px) and (min-height: 560px) {
+      #pause, #menu-button { --corner-size: 48px; }
+      #pause::before { width: 14px; height: 18px; }
+      #pause.resume::before { border-width: 10px 0 10px 16px; }
+      #menu-button::before { width: 22px; box-shadow: 0 -8px, 0 8px; }
+    }
+    @media (min-width: 720px) and (min-height: 600px) {
+      #pause, #menu-button { --corner-size: 52px; }
+      #pause::before { width: 15px; height: 20px; border-inline-width: 5px; }
+      #pause.resume::before { border-width: 11px 0 11px 17px; }
+      #menu-button::before { width: 24px; height: 4px; box-shadow: 0 -9px, 0 9px; }
+    }
+    @media (min-width: 1120px) and (min-height: 700px) {
+      #pause, #menu-button { --corner-size: 56px; }
+      #pause::before { width: 16px; height: 22px; }
+      #pause.resume::before { border-width: 12px 0 12px 18px; }
+      #menu-button::before { width: 26px; }
+    }
     #storm-targets { position: absolute; inset: 0; pointer-events: none; }
     .bolt { position: absolute; inset: 0; width: 100%; height: 100%; background: none; border: 0; padding: 0; pointer-events: none; }
-    .bolt svg { position: relative; width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 3px #fffddd) drop-shadow(0 0 10px #eed49b); }
+    .bolt svg { position: relative; width: 100%; height: 100%; display: block; }
+    .bolt canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; }
     .bolt path { fill: none; stroke-linejoin: miter; stroke-miterlimit: 3; }
     .bolt-corona { stroke: #fff5c5; stroke-width: 23; opacity: .74; pointer-events: none; }
     .bolt-forks { stroke: #fffce0; stroke-width: 2; pointer-events: none; }
     .bolt-tip { fill: #fff9cf; pointer-events: none; }
     .bolt-flash-tip { fill: white; pointer-events: none; }
     .bolt-core { stroke: #fff7c2; stroke-width: 9; pointer-events: none; }
-    .bolt-hit { stroke: transparent; stroke-width: 7; pointer-events: stroke; cursor: pointer; }
+    .bolt-hit { stroke:transparent; stroke-width:var(--hit-stroke,7px); pointer-events:stroke; cursor:pointer; }
     .bolt-filament { stroke: white; stroke-width: 3; pointer-events: none; }
-    .bolt.charged::before { content: ''; position: absolute; inset: 0; pointer-events: none;
-      background: radial-gradient(ellipse 17% 9% at var(--impact-x) var(--impact-y),#ffffe14d,transparent); }
-    .bolt.charged svg { filter: drop-shadow(0 0 4px #fffddd) drop-shadow(0 0 11px #eed49b); }
     .bolt.charged .bolt-corona { stroke-width: 26; stroke: #fff7d1; }
     .bolt-surge { stroke: #fffff2; stroke-width: 7; pointer-events: none; }
     .bolt.charged .bolt-core { stroke-width: 14; }
     .bolt.charged .bolt-filament { stroke-width: 7; }
-    .bolt-flash { stroke: white; pointer-events: none; stroke-linejoin: bevel; filter: drop-shadow(0 0 5px white) drop-shadow(0 0 14px #fff8a9) drop-shadow(0 0 24px #ffe6a0); }
-    #storm-flash { position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0;
-      background-color: #fffefa;
-      background-image: radial-gradient(ellipse at var(--sky-x,50%) 0%,white,transparent 65%),
-        radial-gradient(ellipse at var(--water-x,50%) var(--water-y,80%),#fffbe7,transparent 50%); }
+    .bolt-flash { stroke: white; pointer-events: none; stroke-linejoin: bevel; }
+    #storm-flash { position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0; background: #fffefa; }
     .bolt .strike { pointer-events: visiblePainted; cursor: pointer; }
     #cloud-count {
       color: #fffefa;
@@ -96,7 +130,7 @@
       background: linear-gradient(90deg,#b43657,#a7531c,#906e05,#367f40,#17798c,#5459b0,#9346a1);
       background-clip: text; color: transparent; filter:saturate(1.2);
     }
-    .fish { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: var(--sprite); height: var(--sprite); background: transparent; padding: 0; border: 0; pointer-events: none; -webkit-tap-highlight-color: transparent; }
+    .fish { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: var(--sprite); height: var(--sprite); background: transparent; padding: 0; border: 0; pointer-events: none; }
     .fish-art { display:grid; place-items:center; position:relative; width:100%; height:100%; pointer-events:none; will-change:transform; }
     .fish:focus-visible { outline: 3px dashed #304d44; }
     .fish.golden img { filter: grayscale(1) sepia(1) saturate(4.5) brightness(1.12); }
@@ -121,10 +155,11 @@
       pointer-events: auto;
       cursor: inherit;
     }
-    .fish img, .fish.rainbow .fish-art::after {
-      /* Clip the white matte from the supplied emoji along its silhouette. */
-      clip-path: url(#emoji-clip);
+    /* Retain the original pointer target even at zero catch margin. */
+    #school .fish-art:has(> img)::before {
+      content:""; position:absolute; inset:0; pointer-events:auto; clip-path:url(#emoji-clip);
     }
+    .fish img, .fish.rainbow .fish-art::after { clip-path:url(#sprite-clip); }
     .fish.rainbow .fish-art::after {
       content: ""; position: absolute; inset: 0; pointer-events: none;
       background: linear-gradient(115deg,#ff526d 10%,#ffae42 27%,#ffed56 39%,#5bd67b 51%,#4acbed 62%,#7378ff 73%,#da66ee 85%),url('fish.png') center/100% 100%;
@@ -138,7 +173,7 @@
       padding: .8rem; width: min(37rem, calc(100% - 1rem));
       max-height: calc(100% - 2rem); overflow: auto; overscroll-behavior: contain;
     }
-    #debug::backdrop { background: rgb(35 58 52 / 30%); }
+    #debug::backdrop, .pond-menu::backdrop { background: rgb(35 58 52 / 30%); }
     #debug header, #debug label, .debug-actions { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
     #debug h2 { margin: 0; font-size: 1.25rem; }
     #debug fieldset { border: 0; padding: 0; margin: 1rem 0 0; }
@@ -147,7 +182,7 @@
     #debug summary { cursor: pointer; }
     #effect-controls { display:flex; flex-wrap:wrap; gap:.35rem; margin:.4rem 0; }
     #effect-pane iframe { display:block; width:100%; height:clamp(10rem,30vh,16rem); border:0; border-radius:3px; }
-    .demo-pond #pause, .demo-pond .scores { display:none; }
+    .demo-pond #pause, .demo-pond #menu-button, .demo-pond .scores { display:none; }
     .demo-pond.confetti-demo .scores { display:grid; }
     #debug label { margin-top: .25rem; font-size: .875rem; }
     #debug input, #debug select, #debug button { font: inherit; color: inherit; border: 1px solid #668476; border-radius: 3px; background: #fffdf0; padding: .2rem .35rem; }
@@ -157,12 +192,26 @@
     #travel-speeds input[type="range"] { width:100%; padding:0; accent-color:#507667; }
     #travel-speeds output { text-align:right; font-variant-numeric:tabular-nums; }
     #debug button { cursor: pointer; }
-    #debug :focus-visible, #pause:focus-visible { outline: 2px solid #365e50; outline-offset: 2px; }
+    #hat-settings small { display:block; margin:.25rem 0; line-height:1.35; }
+    #hat-settings button { margin-top:.65rem; }
+    #hat-actions { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; }
+    #hat-actions button { font-size:.875rem; }
+    #hat-quests fieldset { margin:.6rem 0; padding:.55rem; border:1px solid #b5c4b1; border-radius:4px; }
+    #hat-quests select { min-width:0; }
+    #hat-quests input { width:5rem; }
+    #hat-quests legend { font-size:.9rem; }
+    #hat-status { display:block; color:#246138; font-size:.875rem; font-weight:bold; }
+    #debug :focus-visible, #pause:focus-visible, #menu-button:focus-visible, .pond-menu :focus-visible { outline: 2px solid #365e50; outline-offset: 2px; }
     main:has(#frame-rate:not([hidden])) #live-stats { bottom:2.5rem; }
     #spawn-window, #debug-status { display: block; font-size: .875rem; margin-top: .8rem; }
     #debug-status:empty { display: none; }
     #debug .stage-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; margin: .4rem 0; }
     #endgame-range { font-weight: bold; }
+    #swell-rates { display:block; white-space:pre-line; margin:.5rem 0; font-size:.82rem; font-variant-numeric:tabular-nums; }
+    #swell-bonuses { margin:.5rem 0; }
+    #swell-bonuses small { display:block; margin:.25rem 0; }
+    #swell-trigger { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; margin-top:.75rem; }
+    #debug #swell-trigger label { gap:.4rem; margin:0; }
     #stage-bound { display: inline-flex; }
     #stage-bound button:first-child { border-radius: 4px 0 0 4px; }
     #stage-bound button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
@@ -171,12 +220,31 @@
     #debug .counts label { display: grid; gap: .12rem; justify-content: stretch; }
     #debug .counts label input { width: 100%; min-width: 0; }
     #interval-preview figure { margin: .5rem 0; font-size: .82rem; }
-    #interval-chart { width: 100%; height: 9rem; display: block; background: #e8ecdc; margin-top: .4rem; }
+    #interval-preview canvas { width: 100%; height: 8rem; display: block; background: #e8ecdc; margin-top: .4rem; image-rendering:auto; }
+    #interval-preview .curve-options { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.35rem; }
+    #interval-preview .curve-options label { gap:.35rem; }
+    #interval-preview .curve-key { display:flex; flex-wrap:wrap; gap:.35rem 1rem; margin:.4rem 0; }
+    #interval-preview .curve-key span::before { content:""; display:inline-block; width:1.6rem; margin-right:.35rem; vertical-align:middle; border-top:3px solid #356958; }
+    #interval-preview .curve-key .release-key::before { border-top:3px dashed #a3441d; }
+    #interval-preview:has(#compare-release:not(:checked)) .release-key { display:none; }
+    #debug #curve-count { width:100%; accent-color:#356958; margin:0; padding:0; }
+    #debug [hidden] { display:none; }
+    #test-note { grid-column:1/-1; }
+    #debug #play-stage { background:#356958; color:white; }
+    #curve-caption { display:block; margin:.3rem 0; font-weight:bold; }
+    #curve-mix, #curve-swells { display:block; margin:.3rem 0; }
     #plot-scale { display: block; margin: .2rem 0 .4rem; font-size: .78rem; }
     .plot-axis { display:flex; justify-content:space-between; }
     #interval-preview table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
     #interval-preview th, #interval-preview td { padding: .15rem .25rem; text-align: right; }
-    #interval-preview th { text-align: left; }
+    #interval-preview th:first-child { text-align: left; }
+    #interval-preview thead th { border-bottom:1px solid #b5c4b1; }
+    #interval-preview td { overflow-wrap:anywhere; }
+    #interval-preview td:nth-child(2) { color:#225343; }
+    #interval-preview td:nth-child(3) { color:#933e1c; }
+    @media (max-width:480px) {
+      #interval-preview th, #interval-preview td { padding-inline:.1rem; font-size:.75rem; }
+    }
     .tuning-table thead button { width: 100%; padding-inline: 0; }
     .tuning-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .84rem; }
     .tuning-table th, .tuning-table td { text-align: right; padding: .2rem; border-bottom: 1px solid #c6d1ba; }
@@ -185,6 +253,21 @@
     .tuning-table th small { display: block; font-weight: normal; }
     #debug .tuning-table input { width: 100%; min-width: 0; }
     #debug .tuning-table input[readonly] { background: transparent; border-color: transparent; font-weight: bold; }
+    #fish-prices { display:grid; grid-template-columns:repeat(auto-fit,minmax(12rem,1fr)); column-gap:1.5rem; }
+    #sale-minimums .table-scroll { overflow-x:auto; }
+    #sale-minimums table { min-width:30rem; margin-top:.5rem; }
+    #sale-minimums th:first-child { width:20%; }
+    #sale-minimums td { text-align:center; }
+    #sale-minimums input { text-align:right; }
+    #sale-minimums tbody tr.active { background:#d4e5c8; }
+    @media(max-width:550px) {
+      #sale-minimums table { min-width:17rem; font-size:clamp(.62rem,2.85vw,.82rem); }
+      #sale-minimums th, #sale-minimums td { padding:.2rem .07rem; letter-spacing:-.04em; }
+      #sale-minimums th:first-child { width:22%; }
+      #sale-minimums th:nth-child(4) { width:18%; }
+      #sale-minimums input { appearance:textfield; padding:.4rem 0; text-align:center; font-size:.8rem; }
+      #sale-minimums input::-webkit-inner-spin-button { appearance:none; }
+    }
     @media (min-width: 560px) {
       #debug fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem 1rem; }
       #debug fieldset > details { grid-column: 1 / -1; }
@@ -197,11 +280,109 @@
       height: calc(var(--base-width) * .375);
       padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none;
     }
-    #basket canvas { width: 100%; height: 100%; }
+    @media (any-pointer: coarse) {
+      #basket {
+        --bottom-inset: env(safe-area-inset-bottom, 0px);
+        --dock-gap: 1rem;
+        bottom: max(var(--dock-gap), .75rem + var(--bottom-inset));
+      }
+      :fullscreen #basket { --dock-gap: 2rem; }
+      @media (display-mode: fullscreen), (display-mode: standalone) {
+        #basket { --dock-gap: 2rem; }
+      }
+      /* Use the mode-specific gap only when the browser reports no inset. */
+      @supports (bottom: calc(sign(1px) * 1rem)) {
+        #basket { bottom: max(.75rem + var(--bottom-inset), var(--dock-gap) * (1 - sign(var(--bottom-inset)))); }
+      }
+    }
+    #basket canvas { width: 100%; height: 100%; pointer-events: none; }
+    #basket.electrified canvas:first-child { filter:drop-shadow(0 0 2px #ffde7199); }
+    .basket-arcs { display:none; position:absolute; inset:0; width:100%; height:100%; overflow:visible;
+      pointer-events:none; fill:none; stroke:#ffffdf; stroke-width:1.2; shape-rendering:crispEdges;
+      filter:drop-shadow(0 0 1px #ffc647) drop-shadow(0 0 2px #ffe17c); }
+    #basket.electrified .basket-arcs { display:block; }
+    #basket.electrified .basket-arcs path {
+      stroke-dasharray:26 135;
+      animation:basket-crackle var(--period) linear var(--offset) infinite;
+    }
+    @keyframes basket-crackle {
+      0% { stroke-dashoffset:25; opacity:.35; }
+      12% { opacity:1; }
+      35% { stroke-dashoffset:-48; opacity:.85; }
+      41% { stroke-dashoffset:-51; opacity:.55; }
+      49% { opacity:1; }
+      68%, 100% { stroke-dashoffset:-101; opacity:0; }
+    }
     #school { --cloud-tint: url(#cloud-live-tint); }
     #basket-droplets { position: absolute; inset: 0; pointer-events: none; }
     #basket.held { right: auto; bottom: auto; cursor: grabbing; }
     .debug-actions { flex-wrap: wrap; border-top: 1px solid #b5c4b1; padding-top: 1rem; margin-top: 1rem; }
+    .pond-menu { width:min(24rem,calc(100% - 1.5rem)); max-height:calc(100% - 2rem); padding:1rem; font:inherit; }
+    .pond-menu[open] { display:flex; flex-direction:column; gap:1rem; }
+    .pond-menu header, .pond-menu footer { display:flex; align-items:center; justify-content:space-between; gap:.6rem; }
+    .pond-menu h2 { margin:0; font-size:1.28rem; letter-spacing:-.05em; }
+    .pond-menu button { font:inherit; font-weight:bold; cursor:pointer; border:2px solid #49675b; border-radius:4px;
+      min-height:2.6rem; padding:.45rem .7rem; color:inherit; background:#fffef0; box-shadow:0 2px #49675b; }
+    .pond-menu button:active:enabled { transform:translateY(2px); box-shadow:none; }
+    .pond-menu button:disabled, #debug button:disabled { cursor:default; opacity:.62; box-shadow:none; }
+    .pond-menu .sell { background:#974333; color:#fffef0; border-color:#75372d; box-shadow:0 2px #75372d; }
+    @media (hover:hover) {
+      .pond-menu button:hover:enabled:not(:active), .bonus-picker select:hover { background:#e0eddb; }
+      .pond-menu .sell:hover:enabled:not(:active) { background:#803728; }
+    }
+    #menu-close { border:none; box-shadow:none; background:none; font-size:1.55rem; min-height:2rem; padding:0; width:2rem; }
+    #menu-money { color:#17703a; font-weight:bold; font-size:1.12rem; margin-left:auto; }
+    #pond-menu[data-view="home"] { width:min(18rem,calc(100% - 1.5rem)); }
+    #menu-options:not([hidden]) { display:grid; gap:.8rem; padding:.25rem 0 .4rem; }
+    #buy-hats, .hat-action { position:relative; }
+    .new-option::after { content:''; position:absolute; top:-6px; right:-6px; box-sizing:border-box; width:15px; height:15px;
+      background:#ffda37; border:2px solid #675626; border-radius:50%; pointer-events:none; }
+    #sale-list, .menu-list { min-height:0; overflow:auto; overscroll-behavior:contain; }
+    #sale-list { font-size:clamp(.75rem,3.65vw,.94rem); line-height:1.9; white-space:nowrap; }
+    .price-line { display:flex; align-items:baseline; gap:.5em; justify-content:space-between; }
+    .price-line:last-of-type { font-weight:bold; margin-top:.35rem; border-top:2px solid #799185; padding-top:.25rem; }
+    .kept-fish { display:grid; grid-template-columns:1fr 1fr; margin-top:.75rem; padding:.55rem; line-height:1.65;
+      background:#e1ead6; border-radius:4px; }
+    .kept-fish strong { grid-column:1/-1; }
+    .pond-menu p { margin:0; line-height:1.45; }
+    .menu-row { display:grid; grid-template-columns:35% 1fr; align-items:center; gap:.8rem; padding:.64rem .2rem; }
+    .menu-row + .menu-row { border-top:1px solid #b5c4b1; }
+    .menu-row > div:last-child { display:grid; justify-items:start; gap:.4rem; font-size:.93rem; }
+    .hat-icon { width:100%; height:4.75rem; }
+    .hat-effect { display:grid; gap:.35rem; background:#305448; color:#fff9cb; padding:.35rem .45rem; border-radius:4px;
+      white-space:pre-line; line-height:1.45; font-size:.86em; letter-spacing:-.04em; }
+    .quest-progress { display:block; color:#f3f1dc; }
+    .quest-progress:not(:first-child) { border-top:1px solid #74958a; padding-top:.3rem; }
+    .bonus-line { display:flex; align-items:center; gap:.35rem; }
+    .bonus-picker { position:relative; flex:none; }
+    .bonus-picker select { appearance:none; -webkit-appearance:none; cursor:pointer;
+      background:#fffef0; color:#253f37; font:inherit; font-weight:bold; min-height:2rem;
+      padding:.3rem 1.08rem .3rem .35rem; border:none; border-radius:3px; }
+    .bonus-picker.new-option::after { width:12px; height:12px; top:-5px; right:-4px; }
+    .bonus-picker::before { content:''; position:absolute; top:calc(50% - 2px); right:.4rem;
+      border:4px solid transparent; border-top-color:#253f37; pointer-events:none; }
+    .pond-menu .bonus-picker select:focus-visible { outline-color:#fffef0; }
+    .bonus-picker option { background:#fffef0; color:#253f37; }
+    #hat-list .menu-row { grid-template-columns:33% 1fr; gap:.6rem; padding-block:.4rem; }
+    .wearing { color:#376152; line-height:1.3; }
+    .fish-window { --sprite:52px; position:relative; display:grid; place-items:center; height:5rem; overflow:hidden;
+      background:#a6ccc8; border:2px solid #74958a; border-radius:4px; pointer-events:none; }
+    #fish-list button { padding-inline:.45rem; font-size:.95em; letter-spacing:-.025em; }
+    .fish-window .fish { position:relative; transform:scaleX(-1); }
+    .fish-window .fish-art { will-change:auto; }
+    .fish-window .fish > svg { width:100%; height:100%; }
+    .fish-window canvas { position:absolute; inset:0; width:100%; height:100%; }
+    .fish-window.eating .fish { visibility:hidden; }
+    #menu-message { font-size:.9rem; }
+    #menu-message:empty { display:none; }
+    @media(max-width:370px) {
+      .pond-menu { padding:.7rem; }
+      .pond-menu header, .pond-menu footer { gap:.3rem; }
+      .pond-menu h2, #menu-money { font-size:1rem; }
+      .menu-row { gap:.5rem; }
+      .menu-row > div:last-child { font-size:.83rem; }
+      #fish-list button { padding-inline:.25rem; letter-spacing:-.04em; }
+    }
   </style>
 </head>
 <body>
@@ -211,6 +392,64 @@
         <path id="emoji-outline" d="M35.2 14.8 L37.9 14.8 L39.8 16.0 L42.6 16.0 L50.8 18.4 L57.0 21.5 L58.6 21.5 L68.0 27.3 L73.8 32.8 L76.6 36.7 L79.7 43.4 L79.3 44.5 L78.1 44.5 L78.5 45.3 L85.2 43.0 L89.1 40.2 L94.1 34.4 L95.3 34.4 L95.7 36.3 L94.1 46.9 L94.1 66.0 L95.3 75.4 L93.4 75.0 L83.2 67.2 L78.9 65.2 L77.0 65.2 L77.0 66.0 L73.4 68.4 L75.4 75.4 L70.7 75.4 L66.8 73.8 L65.2 73.8 L62.9 75.4 L63.7 80.5 L65.6 84.0 L65.6 85.2 L64.1 85.5 L54.7 83.6 L49.2 80.1 L39.1 80.5 L27.7 78.5 L19.9 75.0 L12.5 69.1 L8.2 62.9 L7.8 57.8 L8.6 57.0 L10.9 57.0 L18.8 60.2 L16.4 59.0 L10.9 55.9 L6.0 53.5 L4.7 52.3 L5.1 49.6 L6.6 45.3 L9.4 40.6 L12.9 35.9 L16.8 32.4 L22.3 28.9 L27.3 26.6 L29.3 23.0 L31.6 19.5 Z"/>
         <clipPath id="emoji-clip" clipPathUnits="objectBoundingBox"><use href="#emoji-outline" transform="scale(.01)"/></clipPath>
         <clipPath id="fish-material"><use href="#emoji-outline"/></clipPath>
+        <!-- Trim the PNG's white matte independently of catch geometry and weather artwork. -->
+        <path id="sprite-edge" d="M35.4 16.1 Q35.8 15.5 36.6 15.7 C55.6 19.4 73.8 28.7 78.7 43.5 L77 43.5 L78.5 46.4 Q87.5 44.7 94.4 36.2 Q91.9 55 94.4 74.1 Q83.5 65.2 77 64.3 L72.6 68.2 L74.5 74.6 Q70 74.3 65.5 72.7 L62.2 75 Q62.6 81 64.6 84.5 Q56 83.8 49.2 79.3 C30.2 81.5 9 72 8.6 59 Q8.5 57 11 58 L18.9 61 Q21 61.8 19 59.2 Q17 57.5 6.3 53 Q5.2 52.5 5.7 50.5 C9 38.9 18.6 31 28 27.4 Q30.4 21.9 35.4 16.1Z"/>
+        <clipPath id="sprite-clip" clipPathUnits="objectBoundingBox"><use href="#sprite-edge" transform="scale(.01)"/></clipPath>
+        <clipPath id="sprite-material"><use href="#sprite-edge"/></clipPath>
+        <!-- Shop illustrations share a 120 by 84 view box. -->
+        <g id="hat-fisher" stroke="#63482e" stroke-width="2.5" stroke-linejoin="round">
+          <path fill="#e7c488" d="M22 48L28 25Q30 13 60 13T92 25L98 48Z"/>
+          <path fill="#c3975e" stroke="none" d="M75 16Q90 17 91 27L96 47H80Q85 30 75 16Z"/>
+          <path fill="#6c8060" d="M24 37Q60 47 96 37L98 49Q61 59 22 49Z"/>
+          <path fill="#f1cf93" d="M22 48Q60 57 98 48L113 62Q117 67 109 69Q60 80 11 69Q3 67 7 62Z"/>
+          <path fill="none" stroke="#fff0be" stroke-linecap="round" d="M33 28Q34 20 52 19M22 55Q42 60 65 59"/>
+          <path fill="none" stroke-width="1.5" stroke-dasharray="3 3" d="M11 64Q60 75 109 64"/>
+          <circle cx="60" cy="35" r="15" fill="#ffedbc"/>
+          <image href="fish.png" width="100" height="100" transform="translate(46 21) scale(.28)" clip-path="url(#sprite-material)"/>
+        </g>
+        <g id="hat-propeller" stroke="#573e33" stroke-width="2.5" stroke-linejoin="round">
+          <path stroke-width="4" d="M60 14V28"/>
+          <path fill="#69c6d4" d="M61 14Q28 -4 23 9Q20 21 61 14Q90 31 97 19Q102 7 61 14Z"/>
+          <circle cx="60" cy="14" r="5" fill="#ffd447"/>
+          <path fill="#e55b48" d="M17 60Q18 27 56 25Q89 22 97 58Q77 67 18 65Z"/>
+          <path fill="#508dd1" d="M54 25Q28 30 32 67L17 64Q16 31 54 25Z"/>
+          <path fill="#ffd44d" d="M55 25Q78 28 74 63Q90 62 97 58Q92 24 55 25Z"/>
+          <path fill="#6faf61" d="M18 60Q44 54 74 63Q76 75 44 77Q-24 75 18 60Z"/>
+          <path stroke="#bfdf87" stroke-linecap="round" fill="none" d="M12 68Q22 61 44 63"/>
+          <path fill="#eb6152" d="M49 27Q51 19 61 21Q67 22 67 28Z"/>
+          <path fill="none" stroke="#ff9b79" stroke-linecap="round" stroke-width="4" d="M50 32Q40 38 40 49"/>
+        </g>
+        <g id="hat-robin" stroke="#354a2b" stroke-width="2.5" stroke-linejoin="round">
+          <path fill="#719947" d="M10 58Q19 56 32 35Q62 2 88 49L110 61L92 73Q49 63 8 72Z"/>
+          <path fill="#a3c666" stroke="none" d="M22 55Q41 19 59 27Q44 32 41 54Z"/>
+          <path fill="#ce4336" stroke="#812d28" d="M69 56Q71 37 80 26L82 34Q82 12 113 4Q111 18 100 24L108 23Q103 36 93 38L98 39Q91 52 69 56Z"/>
+          <path fill="none" stroke="#ff9970" stroke-linecap="round" d="M75 49L103 16"/>
+          <path fill="#507a38" d="M6 72Q23 48 52 49Q82 55 108 48L101 62L112 68Q89 79 54 71Q26 67 6 72Z"/>
+          <path fill="none" stroke="#add574" stroke-linecap="round" d="M21 62Q40 50 58 54T99 54"/>
+          <circle cx="71" cy="58" r="7" fill="#efac34" stroke="#825320"/>
+          <circle cx="69" cy="56" r="2.5" fill="#fff0a0" stroke="none"/>
+        </g>
+        <g id="hat-umbrella" stroke="#573e33" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+          <g transform="translate(0 -6)" stroke="#303447" stroke-width="2.2">
+            <path fill="none" d="M25 42L37 65M95 42L83 65M45 42L48 58.52M75 42L72 58.52"/>
+            <path fill="#292c3b" stroke="#202334" stroke-width="1.8" d="M37 63a23 5.6 0 0 1 46 0v6.2a23 5.6 0 0 0 -46 0Z"/>
+            <path fill="#45485c" stroke="#202334" stroke-width="1.8" d="M37 63a23 5.6 0 0 0 46 0v6.2a23 5.6 0 0 1 -46 0Z"/>
+          </g>
+          <path fill="#e55b48" d="M4 44Q13 18 60 10Q107 18 116 44Q103 40 93 53Q76 47 60 56Q44 47 27 53Q17 40 4 44Z"/>
+          <path fill="#508dd1" d="M4 44Q13 18 60 10Q32 24 27 53Q17 40 4 44Z"/>
+          <path fill="#ffd44d" d="M60 10Q88 24 93 53Q76 47 60 56Z"/>
+          <path fill="#6faf61" d="M60 10Q107 18 116 44Q103 40 93 53Q88 24 60 10Z"/>
+          <path stroke="#ff9b79" fill="none" stroke-width="4" d="M51 21Q40 29 37 41"/>
+          <path stroke="#9edbe9" fill="none" stroke-width="3" d="M18 32Q23 26 33 22"/>
+          <path d="M60 7V11" stroke-width="5"/>
+        </g>
+        <g id="hat-halo" fill="none" transform="rotate(-9 60 42)">
+          <ellipse cx="60" cy="42" rx="46" ry="15" stroke="#ffe572" stroke-width="21" opacity=".42"/>
+          <ellipse cx="60" cy="42" rx="46" ry="15" stroke="#bc791b" stroke-width="12"/>
+          <ellipse cx="60" cy="41" rx="46" ry="15" stroke="#ffd135" stroke-width="9"/>
+          <ellipse cx="60" cy="40" rx="46" ry="15" stroke="#fffdd3" stroke-width="4"/>
+          <path fill="#fffde0" stroke="#de9e19" stroke-width="1.5" d="M86 9L89 24L101 27L89 30L86 45L83 30L71 27L83 24Z M27 42L30 53L39 56L30 59L27 70L24 59L15 56L24 53Z"/>
+        </g>
         <g id="rain-art" clip-path="url(#fish-material)">
           <use href="#emoji-outline" fill="var(--water-1)"/>
           <!-- Opaque cel colors follow the cheek, fin and tail of the pond emoji. -->
@@ -352,20 +591,59 @@
       <output id="rain-count" aria-label="Rain fish caught" aria-live="polite" hidden>0 rain fish</output>
       <output id="lightning-count" aria-label="Lightning fish caught" aria-live="polite" hidden>0 lightning fish</output>
     </div>
-    <div id="school" aria-label="Jumping fish"></div>
+    <div id="school" aria-label="Jumping fish"><div id="storm-targets"></div></div>
     <canvas id="fine-effects" aria-hidden="true"></canvas>
-    <div id="storm-targets"></div>
     <div id="storm-flash" aria-hidden="true"></div>
     <button id="pause" hidden disabled type="button" aria-label="Pause game" aria-keyshortcuts="P" title="Pause game (P)"></button>
-    <canvas id="hitboxes" aria-hidden="true" hidden></canvas>
+    <button id="menu-button" type="button" hidden disabled aria-label="Open menu" aria-haspopup="dialog" aria-keyshortcuts="Escape" title="Menu (Esc)"></button>
     <canvas id="front-cloud" aria-hidden="true" hidden></canvas>
     <output id="frame-rate" hidden aria-live="off"></output>
     <pre id="live-stats" hidden aria-live="off"></pre>
-    <button id="basket" type="button" aria-label="Hold fishing basket" aria-pressed="false" hidden>
+    <button id="basket" type="button" aria-label="Pick up fishing basket" aria-pressed="false" hidden>
       <canvas width="64" height="24" aria-hidden="true"></canvas>
       <canvas id="basket-droplets" aria-hidden="true"></canvas>
+      <svg class="basket-arcs" viewBox="0 0 64 24" aria-hidden="true" focusable="false">
+        <path pathLength="100" style="--period:830ms; --offset:-180ms" d="M22 22h-6l-3-3h3l-5-4H8l2-3-5-4h2L1 1"/>
+        <path pathLength="100" style="--period:1070ms; --offset:-510ms" d="M41 23h7l4-4h-4l6-4h3l-2-3 5-5h-3l6-7"/>
+        <path pathLength="100" style="--period:1310ms; --offset:-970ms" d="M17 18l6-2-2-2h7l4-4h-3l5-3h7l3-2"/>
+        <path pathLength="100" style="--period:1570ms; --offset:-390ms" d="M51 13h-4l-4-4h-5l2-3h-7l-3 2h-6"/>
+      </svg>
     </button>
   </main>
+  <dialog id="pond-menu" class="pond-menu" aria-labelledby="menu-title">
+    <header>
+      <h2 id="menu-title">Menu</h2>
+      <output id="menu-money" aria-label="Current money" hidden></output>
+      <button id="menu-close" type="button" aria-label="Close menu">×</button>
+    </header>
+    <div id="menu-options">
+      <button id="sell-fish" type="button">Sell all fish</button>
+      <button id="buy-hats" type="button" hidden>Buy hats</button>
+      <button id="open-gallery" type="button" hidden>Fish gallery</button>
+    </div>
+    <div id="sale-list" hidden></div>
+    <div id="hat-list" class="menu-list" hidden></div>
+    <div id="fish-list" class="menu-list" hidden></div>
+    <footer hidden>
+      <button id="menu-back" type="button">Go back</button>
+      <button id="start-sale" class="sell" type="button">Sell all fish</button>
+    </footer>
+    <output id="menu-message"></output>
+  </dialog>
+  <dialog id="confirm-sale" class="pond-menu" aria-labelledby="sale-question">
+    <p id="sale-question"></p>
+    <footer>
+      <button id="cancel-sale" type="button" autofocus>Go back</button>
+      <button id="approve-sale" type="button" class="sell">Sell all fish</button>
+    </footer>
+  </dialog>
+  <dialog id="final-sale" class="pond-menu" aria-labelledby="final-question">
+    <p id="final-question"></p>
+    <footer>
+      <button id="finish-sale" type="button" class="sell">Sell all fish</button>
+      <button id="cancel-final" type="button" autofocus>Go back</button>
+    </footer>
+  </dialog>
   <dialog id="debug" aria-labelledby="debug-title">
     <header>
       <h2 id="debug-title">Pond debug</h2>
@@ -380,13 +658,11 @@
         <small>0% keeps vertical speed steady. 100% lets it rise and fall with height.</small>
         <label>Width slowdown <input id="width-brake" data-travel-setting="widthSpeedBrake" type="range" min="0" max="100"><output for="width-brake"></output></label>
         <small>Higher values slow the travel clock more as the pond widens.</small>
-        <label>Mouse speed <input id="mouse-speed" data-travel-setting="mouseSpeedPercent" type="range" min="25" max="200"><output for="mouse-speed"></output></label>
         <label>Speed at 64 px <input id="largest-fish-speed" data-travel-setting="largestFishSpeedPercent" type="range" min="25" max="200"><output for="largest-fish-speed"></output></label>
-        <small>All inputs start at 100% size scaling for a 42 px fish.</small>
+        <small>Size scaling starts at 100% for a 42 px fish.</small>
       </div>
       <small id="pond-travel-factor"></small>
       <label>Show frame rate in pond <input id="show-frame-rate" type="checkbox"></label>
-      <label>Use original fish speed (100%) <input id="original-fish-speed" type="checkbox"></label>
     </details>
     <details id="effect-gallery"><summary>Effect previews</summary>
       <label>Effect <select id="effect-choice"></select></label>
@@ -408,18 +684,39 @@
     </fieldset>
     <fieldset>
       <legend>Spawn rate</legend>
+      <small id="test-note" hidden>Playtest · Temporary counts. Reload to start over.</small>
       <label>Base minimum interval (ms) <input type="number" name="baseMinInterval" min="0" step="any" required></label>
       <label>Base maximum interval (ms) <input type="number" name="baseMaxInterval" min="0.01" step="any" required></label>
       <label>Starting extra roll (%) <input type="number" name="startingRollCredit" min="0" max="1000000" step="any" required></label>
       <label>Show live stats in corner <input type="checkbox" id="show-live-stats"></label>
-      <details id="interval-preview"><summary>Roll interval visualizer</summary>
-        <label>Preview phase <select id="preview-phase"><option value="live">Live lull phase</option><option value="1">Full bonus</option><option value="0">Full lull</option></select></label>
-        <figure><figcaption>Spawn interval probability density</figcaption>
+      <details id="interval-preview"><summary>Spawn curves</summary>
+        <label>Compare with Dec 10 release <input type="checkbox" id="compare-release" checked></label>
+        <small class="release-key">Same catches for both versions. Dec 10 has no swells. Lulls remove extra rolls in both versions.</small>
+        <figure>
+          <figcaption>Projected fish per minute · clear pond</figcaption>
+          <div class="curve-options">
+            <label>Phase <select id="curve-phase"><option value="normal">Normal</option><option value="lull">Full lull</option><option value="swellSmall">Swell −10%</option><option value="swellLarge">Swell −20%</option><option value="swellHuge">Swell −50%</option><option value="swellExtreme">Swell −80%</option></select></label>
+            <label>Catch range <select id="curve-range"><option>100</option><option>500</option><option selected>4000</option></select></label>
+          </div>
+          <div class="curve-key"><span>Playtest</span><span class="release-key">Dec 10</span></div>
+          <canvas id="rate-chart" role="img" aria-label="Projected spawns per minute by catch count" aria-describedby="curve-caption"></canvas>
+          <div class="plot-axis"><span>0</span><span>Total catches</span><span id="curve-end"></span></div>
+          <input type="range" id="curve-count" aria-label="Preview catch count" min="0" max="4000" value="0">
+          <output id="curve-caption" for="curve-count"></output>
+          <small id="curve-mix"></small>
+          <small id="curve-swells"></small>
+          <button type="button" id="play-stage" hidden>Play from here</button>
+        </figure>
+        <label>Wait distribution <select id="preview-phase"><option value="live">Live pond</option><option value="curve">Curve selection</option><option value="1">Full bonus</option><option value="0">Full lull</option></select></label>
+        <figure><figcaption id="wait-title">Spawn interval probability density</figcaption>
+          <div class="curve-key"><span>Playtest</span><span class="release-key">Dec 10</span></div>
           <canvas id="interval-chart" width="800" height="200" aria-label="Theoretical spawn interval probability density" role="img" aria-describedby="plot-scale"></canvas>
           <div class="plot-axis"><span id="plot-min"></span><span id="plot-mid"></span><span id="plot-max"></span></div>
           <small id="plot-scale"></small>
-          <table aria-label="Interval statistics"><tbody id="plot-summary"></tbody></table>
-          <output id="roll-count"></output>
+          <table aria-label="Interval statistics">
+            <thead><tr><th scope="col">Interval</th><th scope="col">Playtest</th><th scope="col" class="release-key">Dec 10</th></tr></thead>
+            <tbody id="plot-summary"></tbody>
+          </table>
         </figure>
       </details>
       <details><summary>Interval reductions</summary>
@@ -483,17 +780,58 @@
     </details>
     <details><summary>Lulls</summary>
       <label>Enable lulls <input type="checkbox" id="lulls-enabled"></label>
-      <label>Shortest start-to-start gap (s) <input name="lullSpacingMin" type="number" min="0.1" max="3600" step="any" required></label>
-      <label>Longest start-to-start gap (s) <input name="lullSpacingMax" type="number" min="0.1" max="3600" step="any" required></label>
-      <label>Fade bonus out (s) <input name="lullFadeOut" type="number" min="0.1" max="3600" step="any" required></label>
+      <small>Extra rolls fade to zero during a lull. Interval bounds stay the same.</small>
+      <label>Chance per second outside a lull (%) <input name="lullChance" type="number" min="0" max="100" step="any" required></label>
+      <label>Enter lull (s) <input name="lullFadeOut" type="number" min="0.1" max="3600" step="any" required></label>
       <label>Shortest hold (s) <input name="lullHoldMin" type="number" min="0.1" max="3600" step="any" required></label>
       <label>Longest hold (s) <input name="lullHoldMax" type="number" min="0.1" max="3600" step="any" required></label>
-      <label>Fade bonus in (s) <input name="lullFadeIn" type="number" min="0.1" max="3600" step="any" required></label>
+      <label>Leave lull (s) <input name="lullFadeIn" type="number" min="0.1" max="3600" step="any" required></label>
       <button type="button" id="preview-lull">Start lull now</button>
     </details>
+    <details><summary>Swells</summary>
+      <label>Enable swells <input type="checkbox" id="swells-enabled"></label>
+      <label>Shortest start-to-start gap (s) <input name="swellSpacingMin" type="number" min=".1" step="any" required></label>
+      <label>Longest start-to-start gap (s) <input name="swellSpacingMax" type="number" min=".1" step="any" required></label>
+      <label>Shortest hold (s) <input name="swellHoldMin" type="number" min=".1" step="any" required></label>
+      <label>Longest hold (s) <input name="swellHoldMax" type="number" min=".1" step="any" required></label>
+      <label>Fade each way (s) <input name="swellFade" type="number" min=".1" step="any" required></label>
+      <label>Starting reduction (%) <input name="swellSmall" type="number" min="0" max="99" step="any" required></label>
+      <label>First upgrade reduction (%) <input name="swellLarge" type="number" min="0" max="99" step="any" required></label>
+      <label>Second upgrade reduction (%) <input name="swellHuge" type="number" min="0" max="99" step="any" required></label>
+      <label>Third upgrade reduction (%) <input name="swellExtreme" type="number" min="0" max="99" step="any" required></label>
+      <label>Base chance of first upgrade (%) <input name="swellLargeChance" type="number" min="0" max="100" step="any" required></label>
+      <output id="swell-rates"></output>
+      <div id="swell-bonuses">
+        <small>Bonuses for all catches stack with fish bonuses. Select a column header to calculate that column.</small>
+        <details><summary id="first-upgrade">First upgrade per catch</summary>
+          <small>Each catch adds percentage points to the chance of the first upgrade, up to 100%.</small>
+          <table id="swell-chance-table" class="tuning-table" aria-label="First upgrade chance bonuses"><tbody></tbody></table>
+        </details>
+        <details><summary id="second-upgrade">Second upgrade per catch</summary>
+          <small>Only swells that pass the first check can upgrade again.</small>
+          <table id="swell-huge-table" class="tuning-table" aria-label="Second upgrade chance bonuses"><tbody></tbody></table>
+        </details>
+        <details><summary id="third-upgrade">Third upgrade per catch</summary>
+          <small>Only swells that pass both earlier checks roll for this upgrade.</small>
+          <label>Base chance (%) <input name="swellExtremeChance" type="number" min="0" max="100" step="any" required></label>
+          <small id="third-upgrade-odds"></small>
+          <table id="swell-extreme-table" class="tuning-table" aria-label="Third upgrade chance bonuses"><tbody></tbody></table>
+        </details>
+        <details><summary>Swell frequency per catch</summary>
+          <small>Applies to all sizes. A 100% bonus halves the gaps. The current swell always finishes first.</small>
+          <table id="swell-frequency-table" class="tuning-table" aria-label="Swell frequency bonuses"><tbody></tbody></table>
+        </details>
+      </div>
+      <div id="swell-trigger">
+        <label>Strength <select id="swell-strength"><option value="">Random</option></select></label>
+        <button type="button" id="preview-swell">Start swell now</button>
+      </div>
+    </details>
     <details><summary>Storms</summary>
+      <label>Chance to electrify basket (%) <input type="number" name="basketElectrifyChance" min="0" max="100" step="any" required></label>
+      <small>One roll per bolt that hits an uncharged basket. The last bolt cannot give a new charge.</small>
       <label>Block rainbow fish during storms <input type="checkbox" data-storm-option="blockStormRainbows"></label>
-      <label>Spawn a rainbow fish 1 s after each storm <input type="checkbox" data-storm-option="postStormRainbow"></label>
+      <label>Start rainbow reward 1 s after each storm <input type="checkbox" data-storm-option="postStormRainbow"></label>
       <label>Flying catches to unlock <input name="stormFlyingThreshold" type="number" min="0" max="1000000" step="1" required></label>
       <table class="tuning-table" aria-label="Weather rarity progression">
         <thead><tr><th scope="col">Chance</th><th scope="col">Start %</th><th scope="col">Cap %</th><th scope="col">Catches to cap</th></tr></thead>
@@ -521,7 +859,6 @@
         </tbody>
       </table>
       <label>Bolt at full brightness (ms) <input name="strikeDuration" type="number" min="1" max="10000" step="1" required></label>
-      <label>Bolt travel (ms) <input name="strikeTravel" type="number" min="1" max="10000" step="1" required></label>
       <label>Screen flash brightness (%) <input name="screenFlashPercent" type="number" min="0" max="100" step="any" required></label>
       <label>Bolt flash brightness (%) <input name="boltFlashPercent" type="number" min="0" max="100" step="any" required></label>
       <label>Lightning catch brightness (%) <input name="catchFlashPercent" type="number" min="0" max="100" step="any" required></label>
@@ -534,7 +871,39 @@
       <label>Enable basket <input type="checkbox" id="basket-enabled"></label>
       <label>Rain catches to unlock basket <input type="number" name="basketRainThreshold" min="0" max="1000000" step="1" required></label>
     </details>
+    <details id="hat-settings">
+      <summary>Hats and menu unlocks</summary>
+      <label>Keep hat effects secret <input type="checkbox" id="secret-hat-effects"></label>
+      <small>Turn this off to show the worn hat’s effect or quest from the start. Completed quests always reveal their bonus.</small>
+      <div id="hat-quests"></div>
+      <small>Changing a quest stage starts it at zero. Removing a hat clears its quest and effect settings.</small>
+      <div id="hat-actions">
+        <button id="reset-hats" type="button">Reset hats</button>
+        <button id="buy-all-hats" type="button">Buy all hats</button>
+      </div>
+      <small>Reset hats removes all hats and quest progress. Debug purchases keep your balance and existing progress.</small>
+      <button id="reset-menu-unlocks" type="button">Reset menu unlocks</button>
+      <small>Use the current counts for menu, shop, gallery and hat access. Lower the counts first to relock features. Purchases and discovered fish are kept.</small>
+      <output id="hat-status"></output>
+    </details>
+    <details>
+      <summary>Fish sale prices</summary>
+      <small>Whole dollars per fish, minimum $1.</small>
+      <div id="fish-prices"></div>
+    </details>
+    <details id="sale-minimums">
+      <summary>Sale minimums</summary>
+      <small>The highlighted row follows your rarest fish on hand. Each column sets how many to keep, up to the amount you have. Zero sells the whole stack.</small>
+      <div class="table-scroll">
+        <table class="tuning-table" aria-label="Fish kept after selling">
+          <thead><tr><th scope="col">Rarest held</th><th>Normal</th><th>Golden</th><th>Rainbow</th><th>Cloud</th><th>Flying</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
     <details><summary>Catch hitboxes</summary>
+      <label>Show hat quest zones (green peaks, orange escapes) <input type="checkbox" id="show-quest-zones"></label>
+      <small>Green marks the top 5% of a jump or the last 10% of a flying fish’s climb. A ring appears when the fish is in the zone.</small>
       <label>Show hitboxes (teal: mouse/pen, amber: touch) <input type="checkbox" id="show-hitboxes"></label>
       <label>Mouse / pen margin (px) <input type="number" name="mouseCatchMargin" min="0" max="100" step="any" required></label>
       <label>Touch margin (px) <input type="number" name="touchCatchMargin" min="0" max="100" step="any" required></label>
@@ -554,6 +923,7 @@
   <script src="spawning.js"></script>
   <script src="weather.js"></script>
   <script src="weather-effects.js"></script>
+  <script src="menu.js"></script>
   <script src="game.js"></script>
   <script src="interval-preview.js"></script>
   <script src="debug.js"></script>
