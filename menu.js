@@ -177,9 +177,9 @@ const updateMenu=(()=>{
     document.querySelector('#sale-question').textContent=quote.kept
       ? 'Are you sure? This will sell the fish listed for '+dollars(quote.total)+'.'
       : 'Are you sure? This will sell all your fish.';
-    const remaining=quote.kept ? quote.kept+' fish left' : 'no fish';
-    document.querySelector('#final-question').textContent=
-      'Are you really sure? You will have '+remaining+', and you will have to work your way back up to '+quote.rarest+' fish.';
+    document.querySelector('#final-question').textContent=quote.kept
+      ? 'Are you really sure? You will have '+quote.kept+' fish left, and you will have to work your way back up to '+quote.rarest+' fish.'
+      : 'Are you really sure? You will have no fish, and you will have to work your way back up.';
     for (const button of [confirmSale,finalSale]) button.querySelector('.sell').textContent=startSale.textContent;
     confirmSale.showModal();
   });

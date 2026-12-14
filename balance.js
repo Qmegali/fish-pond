@@ -10,6 +10,7 @@ const releaseBalance = Object.freeze({
     "rain": 2,
     "lightning": 12
   },
+  "partialSales": false,
   "saleMinimums": {
     "golden":    {"normal": 0},
     "rainbow":   {"normal": 50,  "golden": 0},

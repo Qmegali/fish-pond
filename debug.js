@@ -439,7 +439,16 @@ function saleInput(values,kind,min) {
   return input;
 }
 
+const partialSalesToggle=document.querySelector('#partial-sales');
+const saleLimits=document.querySelector('#sale-minimums .table-scroll');
+partialSalesToggle.addEventListener('change',()=>{
+  settings.partialSales=partialSalesToggle.checked;
+  saleLimits.hidden=!settings.partialSales;
+});
+
 function showSaleSettings() {
+  partialSalesToggle.checked=settings.partialSales;
+  saleLimits.hidden=!settings.partialSales;
   const prices=document.querySelector('#fish-prices');
   prices.replaceChildren();
   for (const [i,kind] of fishKinds.entries()) {
@@ -625,6 +634,7 @@ debugPanel.addEventListener('close', () => {
   backtickArmed = false;
   counterTaps=0;
   updateBasket();
+  updateMenu();
 });
 
 document.querySelector('#debug-close').addEventListener('click', () => debugPanel.close());

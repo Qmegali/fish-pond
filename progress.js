@@ -143,11 +143,11 @@ function withPlayer(counts) {
 // Re-evaluate the rarest fish in the current inventory at the start of each sale.
 function saleBreakdown(counts) {
   const rarest=fishKinds.findLast(kind=>counts[kind]>0);
-  const minimums=settings.saleMinimums[rarest] ?? {};
+  const minimums=settings.partialSales ? settings.saleMinimums[rarest] : null;
   const keep={},sell={};
   let kept=0,total=0;
   for (const kind of fishKinds) {
-    keep[kind]=Math.min(counts[kind],minimums[kind] ?? 0);
+    keep[kind]=Math.min(counts[kind],minimums?.[kind] ?? 0);
     sell[kind]=counts[kind]-keep[kind];
     kept+=keep[kind];
     total+=sell[kind]*settings.fishPrices[kind];

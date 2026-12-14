@@ -893,8 +893,9 @@
     </details>
     <details id="sale-minimums">
       <summary>Sale minimums</summary>
-      <small>The highlighted row follows your rarest fish on hand. Each column sets how many to keep, up to the amount you have. Zero sells the whole stack.</small>
-      <div class="table-scroll">
+      <label>Enable partial fish sales <input type="checkbox" id="partial-sales"></label>
+      <div class="table-scroll" hidden>
+        <small>The highlighted row follows your rarest fish on hand. Each column sets how many to keep, up to the amount you have. Zero sells the whole stack.</small>
         <table class="tuning-table" aria-label="Fish kept after selling">
           <thead><tr><th scope="col">Rarest held</th><th>Normal</th><th>Golden</th><th>Rainbow</th><th>Cloud</th><th>Flying</th></tr></thead>
           <tbody></tbody>
