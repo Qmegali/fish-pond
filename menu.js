@@ -48,30 +48,40 @@ const updateMenu=(()=>{
     else control.removeAttribute('aria-description');
   }
 
+  // Before effect-specific levels, every effect matched the hat's tier.
+  const effectLevel=typeof unlockedHatLevel==='function' ? unlockedHatLevel :
+    (player,key)=>hatTier(player,hatBonuses[key].id);
+
   function newEffect(player,key) {
-    return hatTier(player,hatBonuses[key].id)>(player.seenEffects[key] ?? 0);
+    return effectLevel(player,key)>(player.seenEffects[key] ?? 0);
   }
 
-  function hasNewEffect(player,id) {
+  function hatNotice(player,id) {
+    if (!player.owned.includes(id)) return !player.seenHats.includes(id);
     return Object.keys(hatBonuses).some(key=>hatBonuses[key].id===id && newEffect(player,key));
   }
 
   function update() {
-    const {peak,shopSeen}=sessionProgress.player;
-    updateCornerButton(menuButton,menuUnlocked(sessionProgress.player),'right');
+    const player=sessionProgress.player;
+    updateCornerButton(menuButton,menuUnlocked(player),'right');
     if (menuButton.hidden && !pondMenu.open) return;
-    galleryButton.hidden=peak.flying<5;
-    const notify=!shopSeen || hats.some(hat=>
-      hatUnlocked(sessionProgress.player,hat) && hasNewEffect(sessionProgress.player,hat.id));
-    notice(menuButton,notify);
-    notice(shopButton,notify);
+    galleryButton.hidden=player.peak.flying<5;
+    const newGallery=!galleryButton.hidden && !player.gallerySeen;
+    const newShop=!player.shopSeen || hats.some(hat=>hatUnlocked(player,hat) && hatNotice(player,hat.id));
+    notice(sellButton,!player.sellSeen);
+    notice(shopButton,newShop);
+    notice(galleryButton,newGallery);
+    notice(menuButton,!player.sellSeen || newShop || newGallery);
     if (pondMenu.open) {
       if (menuButton.hidden) {
         finalSale.close();
         confirmSale.close();
         pondMenu.close();
       } else if (pondMenu.dataset.view==='gallery' && galleryButton.hidden) show('home');
-      else render();
+      else {
+        render();
+        if (pondMenu.dataset.view==='shop') rememberVisibleHats();
+      }
     }
   }
 
@@ -96,6 +106,8 @@ const updateMenu=(()=>{
     if (view!=='gallery') clearGallery();
     render();
     views[view].scrollTop=0;
+    if (view==='shop') rememberVisibleHats();
+    else if (viewedHats.size) acknowledgeViewedHats();
     if (pondMenu.open) document.querySelector('#menu-close').focus();
   }
 
@@ -125,21 +137,19 @@ const updateMenu=(()=>{
   document.querySelector('#menu-close').addEventListener('click',()=>pondMenu.close());
   pondMenu.addEventListener('close',()=>{
     if (pondMenu.open || wasPaused===null) return;
+    acknowledgeViewedHats();
     clearGallery();
     setPaused(wasPaused && !pauseButton.disabled);
     wasPaused=null;
   });
   document.querySelector('#menu-back').addEventListener('click',()=>show('home'));
-  sellButton.addEventListener('click',()=>show('sell'));
-  galleryButton.addEventListener('click',()=>show('gallery'));
-  function acknowledgeShop() {
-    if (!sessionProgress.player.shopSeen) changeProgress(counts=>{ counts.player.shopSeen=true; });
+  for (const [view,button] of Object.entries({sell:sellButton,shop:shopButton,gallery:galleryButton})) {
+    button.addEventListener('click',()=>{
+      show(view);
+      const flag=view+'Seen';
+      if (!sessionProgress.player[flag]) changeProgress(({player})=>{ player[flag]=true; });
+    });
   }
-  shopButton.addEventListener('pointerenter',acknowledgeShop);
-  shopButton.addEventListener('click',()=>{
-    acknowledgeShop();
-    show('shop');
-  });
 
   function saleLabel(kept) {
     return kept ? 'Sell fish' : 'Sell all fish';
@@ -220,7 +230,6 @@ const updateMenu=(()=>{
       changeProgress(({player})=>edit(player));
     }
     node.addEventListener('pointerenter',acknowledge);
-    node.addEventListener('focusin',acknowledge);
   }
 
   function showHatEffect(details,player,hat) {
@@ -232,6 +241,8 @@ const updateMenu=(()=>{
     if (tier) {
       for (const [key,bonus] of Object.entries(hatBonuses)) {
         if (bonus.id!==hat.id) continue;
+        const unlocked=effectLevel(player,key);
+        if (!unlocked) continue;
         const {label,values,format}=bonus;
         const value=hatBonus(player,key);
         const line=element('div',null,'bonus-line');
@@ -239,7 +250,7 @@ const updateMenu=(()=>{
         const select=element('select');
         select.id='hat-'+key+'-level';
         select.setAttribute('aria-label',label);
-        for (let level=0;level<=tier;level++) {
+        for (let level=0;level<=unlocked;level++) {
           select.add(new Option(format(values[level]),level,false,values[level]===value));
         }
         select.addEventListener('change',()=>{
@@ -252,7 +263,7 @@ const updateMenu=(()=>{
         });
         picker.append(select);
         picker.dataset.effect=key;
-        watchNotice(picker,p=>{ p.seenEffects[key]=tier; });
+        watchNotice(picker,p=>{ p.seenEffects[key]=unlocked; });
         line.append(picker,element('span',label));
         panel.append(line);
       }
@@ -269,13 +280,36 @@ const updateMenu=(()=>{
     details.append(panel);
   }
 
+  // Remember only purchase notices whose hat actually scrolled into view.
+  // Effect notices are separate and stay until their picker is hovered.
+  const viewedHats=new Set();
+  function rememberVisibleHats() {
+    if (!pondMenu.open || pondMenu.dataset.view!=='shop' || document.hidden) return;
+    const bounds=views.shop.getBoundingClientRect();
+    for (const node of views.shop.querySelectorAll('[data-hat].new-option')) {
+      const id=node.dataset.hat;
+      if (viewedHats.has(id) || sessionProgress.player.owned.includes(id)) continue;
+      const icon=node.closest('.menu-row').querySelector('.hat-icon').getBoundingClientRect();
+      if (icon.bottom>bounds.top && icon.top<bounds.bottom) viewedHats.add(id);
+    }
+  }
+  views.shop.addEventListener('scroll',rememberVisibleHats);
+  new ResizeObserver(rememberVisibleHats).observe(views.shop);
+  document.addEventListener('visibilitychange',rememberVisibleHats);
+
+  function acknowledgeViewedHats() {
+    const ids=[...viewedHats].filter(id=>!sessionProgress.player.seenHats.includes(id));
+    viewedHats.clear();
+    if (ids.length) changeProgress(({player})=>{ player.seenHats.push(...ids); });
+  }
+
   function refreshHatNotices(player) {
     for (const node of views.shop.querySelectorAll('[data-effect]')) {
       notice(node,newEffect(player,node.dataset.effect));
     }
     for (const node of views.shop.querySelectorAll('[data-hat]')) {
       const id=node.dataset.hat;
-      notice(node,player.owned.includes(id) ? hasNewEffect(player,id) : !player.seenHats.includes(id));
+      notice(node,hatNotice(player,id));
     }
   }
 

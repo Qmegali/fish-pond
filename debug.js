@@ -102,7 +102,7 @@ for (const {id,name} of hats) {
     stage.value=owned ? tier : -1;
     if (!quest) return;
     countLabel.hidden=!owned;
-    const step=quest.steps[tier] ?? quest.steps.at(-1);
+    const step=quest.steps[tier] ?? quest.steps[quest.steps.length-1];
     catches.max=step.goal;
     catches.value=player[quest.counter]-step.start;
     catches.disabled=tier===quest.steps.length;
@@ -110,7 +110,7 @@ for (const {id,name} of hats) {
     const condition=step.streak ? ' in a row' : step.zone==='escape' ? ' at exit' : step.zone ? ' at peak' : '';
     const objective=step.storm ? (step.storm==='rain' ? 'All rain fish' : 'Only non-rain fish') :
       fish+(step.byHand ? ' by hand' : condition);
-    countLabel.querySelector('span').textContent=objective+' out of '+step.goal;
+    countLabel.querySelector('span').textContent=(step.debug ?? objective)+' out of '+step.goal;
   }
   questEditors.push(sync);
 }
@@ -122,7 +122,7 @@ document.querySelector('#buy-all-hats').addEventListener('click',()=>editHats(bu
 document.querySelector('#reset-menu-unlocks').addEventListener('click',()=>{
   changeProgress(resetMenuUnlocks,()=>{
     showProgression();
-    hatStatus.textContent='Menu unlocks and shop notification reset.';
+    hatStatus.textContent='Menu unlocks and notifications reset.';
   });
 });
 const hitboxToggle = document.querySelector('#show-hitboxes');
@@ -149,12 +149,15 @@ function drawQuestZones() {
   ink.setTransform(ink.canvas.width/width,0,0,ink.canvas.height/height,0,0);
   ink.clearRect(0,0,width,height);
   ink.lineCap='round';
+  const earlyMs=hatQuests.rod?.steps[0].withinMs ?? 0;
+  const pace=fishPace();
   for (const f of fish) {
-    if (f.zoneWidth!==width || f.zoneHeight!==height) {
+    if (f.zoneWidth!==width || f.zoneHeight!==height || f.zonePace!==pace || f.zoneEntry!==f.entryAge) {
       f.zoneWidth=width;
       f.zoneHeight=height;
+      f.zonePace=pace;
+      f.zoneEntry=f.entryAge;
       f.zones=questZones(f,height,sprite);
-      if (!f.zones.length) continue;
       f.zonePath=new Path2D();
       f.descentPath=new Path2D();
       const duration=f.flying ? flyingDuration(f,height,sprite) : f.duration;
@@ -163,8 +166,15 @@ function drawQuestZones() {
         f.zonePath.lineTo(x,y);
         if (i>=64) f.descentPath.lineTo(x,y);
       }
+      if (f.entryAge!==undefined) {
+        f.entryPath=new Path2D();
+        const end=Math.min(duration,f.entryAge+earlyMs*pace/1000);
+        for (let i=0;i<=24;i++) {
+          const {x,y}=fishPosition(f,f.entryAge+(end-f.entryAge)*i/24,width,height,sprite);
+          f.entryPath.lineTo(x,y);
+        }
+      }
     }
-    if (!f.zones.length) continue;
     ink.save();
     ink.beginPath();
     ink.rect(0,0,width,f.cloud ? height : f.depth*height);
@@ -175,6 +185,16 @@ function drawQuestZones() {
     ink.stroke(f.zonePath);
     ink.setLineDash([]);
     const active=questCatchZone(f,height,sprite,f.zones);
+    const early=activeTime-f.appearedAt<=earlyMs;
+    if (f.entryPath) {
+      // Leave a blue border where the cloud's entry also counts as a peak.
+      ink.lineWidth=f.cloud ? 17 : 10;
+      ink.strokeStyle='#163961';
+      ink.stroke(f.entryPath);
+      ink.lineWidth=f.cloud ? 14 : 6;
+      ink.strokeStyle='#63dfff';
+      ink.stroke(f.entryPath);
+    }
     for (const zone of f.zones) {
       const path=zone.descending ? f.descentPath : f.zonePath;
       const escape=zone.name==='escape';
@@ -192,14 +212,14 @@ function drawQuestZones() {
       ink.restore();
     }
     ink.restore();
-    if (f.airborne && active) {
+    if (f.airborne && (active || early)) {
       ink.beginPath();
       ink.arc(f.x,f.y,sprite*.59,0,2*Math.PI);
       ink.lineWidth=5;
-      ink.strokeStyle=active==='escape' ? '#793706' : '#125441';
+      ink.strokeStyle=early ? '#163961' : active==='escape' ? '#793706' : '#125441';
       ink.stroke();
       ink.lineWidth=2.5;
-      ink.strokeStyle=active==='escape' ? '#ffbe47' : '#67ff98';
+      ink.strokeStyle=early ? '#63dfff' : active==='escape' ? '#ffbe47' : '#67ff98';
       ink.stroke();
     }
   }
@@ -479,7 +499,7 @@ function showSaleSettings() {
 }
 
 function highlightSaleMinimums() {
-  const rarest=fishKinds.findLast(kind=>sessionProgress[kind]>0);
+  const {rarest}=saleBreakdown(sessionProgress);
   for (const row of document.querySelectorAll('#sale-minimums tbody tr')) {
     row.classList.toggle('active',row.dataset.kind===rarest);
   }

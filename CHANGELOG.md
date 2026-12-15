@@ -1,5 +1,13 @@
 # Fish Pond changes
 
+## December 15, 2026
+
+- Added a new hat
+- Adjusted lightning arrangements
+- Adjusted fish spawn intervals and fish and hat prices
+- Fixed menu notifications
+- Improved save protection
+
 ## December 14, 2026
 
 - Added menu, selling fish, hats, and fish gallery

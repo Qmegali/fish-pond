@@ -200,9 +200,14 @@ function weatherChances() {
   const stormFraction=Math.min(1,Math.max(0,flyingBeyondUnlock)/s.stormGrowthCatches);
   const rainFraction=Math.min(1,sessionProgress.rain/s.thunderGrowthCatches);
   const chance=s.stormChanceBase+(s.stormChanceCap-s.stormChanceBase)*stormFraction;
+  const thunder=s.thunderChanceBase+(s.thunderChance-s.thunderChanceBase)*rainFraction;
+  const player=sessionProgress.player;
+  const rod=player.wearing==='rod';
+  const storms=hatBonus(player,rod ? 'storm' : 'rain') || 1;
+  const thunderBonus=rod ? hatBonus(player,'thunder') : 0;
   return {
-    storm:flyingBeyondUnlock<0 ? 0 : Math.min(100,chance*(hatBonus(sessionProgress.player,'rain') || 1)),
-    thunder:s.thunderChanceBase+(s.thunderChance-s.thunderChanceBase)*rainFraction
+    storm:flyingBeyondUnlock<0 ? 0 : Math.min(100,chance*storms),
+    thunder:Math.min(100,thunder*(thunderBonus || 1))
   };
 }
 
@@ -391,6 +396,12 @@ function boltGlow(button,line,forks,flashWidth,impactX,impactY) {
   return burst.canvas;
 }
 
+function lightningBend() {
+  // A fair sign and a square-root magnitude give a V-shaped density around level.
+  const direction=Math.random()<.5 ? -1 : 1;
+  return direction*.055*Math.sqrt(Math.random());
+}
+
 function flashLightning(start) {
   const button = document.querySelector('#lightning-sprite').content.firstElementChild.cloneNode(true);
   const svg = button.firstElementChild;
@@ -401,7 +412,8 @@ function flashLightning(start) {
   const spread=Math.min(width*.62,water*.65);
   const center=spread/2+sprite*.5+Math.random()*Math.max(0,width-spread-sprite);
   const facing=Math.random()<.5 ? -1 : 1;
-  const points=[[.45,0],[-.38,.57],[.34,.46],[-.5,1]].map(([x,y])=>[center+x*spread*facing,y*water]);
+  const offset=lightningBend();
+  const points=[[.45,0],[-.38,.515+offset],[.34,.515-offset],[-.5,1]].map(([x,y])=>[center+x*spread*facing,y*water]);
   const [impactX,impactY]=points[3];
   const lastDx=impactX-points[2][0], lastDy=impactY-points[2][1], lastLength=Math.hypot(lastDx,lastDy);
   const ux=lastDx/lastLength, uy=lastDy/lastLength;
@@ -444,13 +456,16 @@ function flashLightning(start) {
     const lastLeg=i===points.length-1;
     const n=Math.max(1,Math.ceil(length/(sprite*.9)+(lastLeg ? .5 : 0)));
     const spans=lastLeg ? n-.5 : n;
-    const angle=Math.atan2(dy,dx)*180/Math.PI+180;
+    // The artwork faces left. Mirror rightward legs so the dorsal fin stays up.
+    const angle=Math.atan2(-dy,Math.abs(dx))*180/Math.PI;
+    const flip=dx>0 ? -1 : 1;
     for (let j=0;j<n;j++) {
       const t=(j+.5)/spans;
       const body=document.createElementNS(svg.namespaceURI,'use');
       body.setAttribute('href','#lightning-fish-art');
       const bodySize=lastLeg && j===n-1 ? Math.min(sprite,bareLength/.92) : sprite;
-      body.setAttribute('transform',`translate(${x+dx*t} ${y+dy*t}) rotate(${angle}) scale(${bodySize/100}) translate(-50 -50)`);
+      const scale=bodySize/100;
+      body.setAttribute('transform',`translate(${x+dx*t} ${y+dy*t}) scale(${flip*scale} ${scale}) rotate(${angle}) translate(-50 -50)`);
       body.classList.add('strike');
       body.dataset.piece=pieces.length;
       const cx=x+dx*t, cy=y+dy*t;
@@ -484,6 +499,8 @@ function flashLightning(start) {
   const glow=boltGlow(button,line,forkPath,flashWidth,impactX,impactY);
   const activeEnd=start+settings.strikeDuration;
   const fade=settings.strikeFade;
+  const bolt={total:pieces.length,caught:0};
+  const appearedAt=activeTime;
   function catchStrike(event) {
     if (paused || strike?.button!==button || activeTime>=strike.end) return;
     const pointer=event.type==='pointerdown';
@@ -511,7 +528,7 @@ function flashLightning(start) {
     strike.surges.push({path:surge,start:activeTime});
     scatterCrackles(x,y,strike.depth);
     drawStrike();
-    recordCatch('lightning');
+    recordCatch('lightning',{appearanceAge:activeTime-appearedAt,bolt});
   }
   button.addEventListener('pointerdown',event=>{
     if (event.button!==0) return;
@@ -575,6 +592,23 @@ function nextStrikeFits() {
   return storm.nextStrike+settings.strikeDuration+settings.strikeFade<=storm.end;
 }
 
+function onBasketStrike() {
+  const player=sessionProgress.player;
+  const base=settings.basketElectrifyChance;
+  const chance=base && player.wearing==='rod' ? hatBonus(player,'electrify') || base : base;
+  if (nextStrikeFits() && Math.random()*100<chance) {
+    resetBasketLightning();
+    setBasketCharge(strike.number+1);
+  } else scorchBasket();
+
+  // The hit that finishes this quest still uses the previous charge chance.
+  if (player.wearing!=='rod' || !hatQuests.rod.steps[hatTier(player,'rod')]?.basketStrike) return;
+  changeProgress(({player})=>{
+    if (player.wearing!=='rod' || !hatQuests.rod.steps[hatTier(player,'rod')]?.basketStrike) return false;
+    player.rodProgress++;
+  },()=>{ if (debugPanel.open) showHatQuests(); });
+}
+
 function touchBasketLightning(opening) {
   if (!strike || !storm || strike.hitBasket) return;
   const collecting=chargedForStrike===strike.number;
@@ -594,10 +628,7 @@ function touchBasketLightning(opening) {
     } else if (piece.segments.some(([a,b])=>segmentTouchesRim(
       [a[0]*sx,a[1]*sy],[b[0]*sx,b[1]*sy],rim,3))) {
       strike.hitBasket=true;
-      if (nextStrikeFits() && Math.random()*100<settings.basketElectrifyChance) {
-        resetBasketLightning();
-        setBasketCharge(strike.number+1);
-      } else scorchBasket();
+      onBasketStrike();
       return;
     }
   }
@@ -707,7 +738,9 @@ function advanceWeather() {
     const displayTime=settings.strikeDuration+settings.strikeFade;
     if (nextStrikeFits()) {
       flashLightning(Math.min(activeTime,storm.end-displayTime));
-      storm.nextStrike=activeTime+Math.max(displayTime,secondsBetween(settings.strikeSpacingMin,settings.strikeSpacingMax));
+      const player=sessionProgress.player;
+      const frequency=player.wearing==='rod' ? hatBonus(player,'frequency') || 1 : 1;
+      storm.nextStrike=activeTime+Math.max(displayTime,secondsBetween(settings.strikeSpacingMin,settings.strikeSpacingMax)/frequency);
     } else storm.nextStrike=Infinity;
   } else if (strike) drawStrike();
 }

@@ -97,7 +97,7 @@ if (!effectDemo) {
     frame.addEventListener('load',()=>{
       if (id!==run) return;
       const sample=frame.contentWindow;
-      const duration=sample.playEffectSample(value,structuredClone(settings),travelFactor);
+      const duration=sample.playEffectSample(value,JSON.parse(JSON.stringify(settings)),travelFactor);
       timer=setTimeout(()=>{
         if (id!==run) return;
         if (all && index+1<choice.length) play(index+1,true);

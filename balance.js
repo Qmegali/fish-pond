@@ -2,13 +2,13 @@
 const releaseBalance = Object.freeze({
   "secretHatEffects": true,
   "fishPrices": {
-    "normal": 1,
+    "normal": 2,
     "golden": 10,
-    "rainbow": 50,
-    "cloud": 10,
+    "rainbow": 100,
+    "cloud": 15,
     "flying": 20,
-    "rain": 2,
-    "lightning": 12
+    "rain": 3,
+    "lightning": 25
   },
   "partialSales": false,
   "saleMinimums": {
@@ -88,7 +88,7 @@ const releaseBalance = Object.freeze({
   "firstJumpDelay": 2000,
   "startingRollCredit": 0,
   "baseMinInterval": 800,
-  "baseMaxInterval": 8000,
+  "baseMaxInterval": 7000,
   "intervalStages": {
     "min": [
       {
@@ -176,9 +176,9 @@ const releaseBalance = Object.freeze({
     ],
     "maxTotal": [
       {
-        "rate": 200,
+        "rate": 100,
         "count": 10,
-        "cap": 2000
+        "cap": 1000
       },
       {
         "rate": 50,

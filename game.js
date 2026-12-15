@@ -37,7 +37,7 @@ function releaseSettings() {
     swellFade:1,swellSmall:10,swellLarge:20,
     blockStormRainbows:true,postStormRainbow:true,pauseGoldenThreshold:5,widthSpeedBrake:15,largestFishSpeedPercent:120,stormChanceBase:.2,stormChanceCap:.6,stormGrowthCatches:40,
     thunderChanceBase:0,thunderGrowthCatches:100,rainStartDelay:2,screenFlashPercent:18,
-    boltFlashPercent:50,catchFlashPercent:100,...structuredClone(releaseBalance)};
+    boltFlashPercent:50,catchFlashPercent:100,...JSON.parse(JSON.stringify(releaseBalance))};
   s.heightResponseAbove ??= s.heightSpeedResponse ?? 40;
   s.heightResponseBelow ??= s.heightSpeedResponse ?? 70;
   s.basketRainThreshold ??= s.basketRainbowThreshold ?? 5;
@@ -299,9 +299,13 @@ function recordEscape() {
   });
 }
 
-function recordCatch(kind,zone,byHand=true,inRainstorm=false) {
+function recordCatch(kind,details) {
   pendingCatches++;
-  changeProgress(counts=>addCatch(counts,kind,zone,byHand,inRainstorm),()=>{
+  changeProgress(counts=>{
+    // Old, unversioned pages can still have the positional catch API cached.
+    if (!hatQuests.rod) return addCatch(counts,kind,details?.zone,details?.byHand,details?.inStorm);
+    return addCatch(counts,kind,details);
+  },()=>{
     pendingCatches--;
     if (confettiMilestones.has(score)) celebrateMilestone();
     if (debugPanel.open) {
@@ -314,7 +318,8 @@ function recordCatch(kind,zone,byHand=true,inRainstorm=false) {
 function catchFish(f,opening=null) {
   if (paused || !fish.delete(f)) return;
   f.button.remove();
-  recordCatch(f.kind,questCatchZone(f,height,sprite),!opening,!!f.rainstorm);
+  recordCatch(f.kind,{zone:questCatchZone(f,height,sprite),byHand:!opening,
+    inStorm:!!f.rainstorm,appearanceAge:activeTime-f.appearedAt});
   resolveStormFish(f,true);
   const x = opening ? Math.max(opening.current.x-opening.halfWidth,Math.min(opening.current.x+opening.halfWidth,f.x)) : f.x;
   const y = opening ? opening.current.y-opening.halfHeight : f.y;
@@ -1200,6 +1205,12 @@ function frame(time) {
     const {x,y,tilt,line}=fishPosition(f,f.age,width,height,sprite);
     f.x=x;
     f.y=y;
+    f.airborne=f.cloud ? f.y+sprite*.36>0 : f.y<waterCutoff(f,height,sprite);
+    // Start on the first playable frame. Rain can enter from either edge.
+    if (f.appearedAt===undefined && f.airborne && y>-sprite*.36 && x>-sprite*.36 && x<width+sprite*.36) {
+      f.appearedAt=activeTime;
+      f.entryAge=f.age;
+    }
     if(f.rainbow) leaveRainbowTrail(f,tilt);
     if (opening && crossesBasket(opening,previousX ?? f.x,previousY ?? f.y,f.x,f.y,line)) {
       catchFish(f,opening);
@@ -1214,7 +1225,6 @@ function frame(time) {
       f.button.remove();
       continue;
     }
-    f.airborne=f.cloud ? f.y+sprite*.36>0 : f.y<waterCutoff(f,height,sprite);
     leaveGoldTrail(f,dt,tilt);
     if (f.button.disabled===f.airborne) f.button.disabled=!f.airborne;
     const left=Math.round(f.x-sprite/2), top=Math.round(f.y-sprite/2);

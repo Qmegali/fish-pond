@@ -25,6 +25,12 @@ const hatQuests={
     {goal:1,storm:'nonRain',task:'Catch every non-rain fish in a single rainstorm without catching any rain fish'},
     {goal:100,kind:'rain',byHand:true,task:'Catch 100 rain fish with your bare hands'},
     {goal:1,storm:'rain',task:'Catch every rain fish in a single rainstorm'}
+  ]},
+  rod:{counter:'rodProgress',reveal:5,steps:[
+    {goal:50,withinMs:200,task:'Catch 50 fish just after they appear',debug:'Quick catches'},
+    {goal:10,perStrike:3,task:'Catch 3 lightning fish in a single strike 10 times',debug:'Strikes with 3 catches'},
+    {goal:20,basketStrike:true,task:'Have the basket struck by lightning 20 times',debug:'Basket strikes'},
+    {goal:1,perStrike:'all',task:'Catch every lightning fish in a single strike',debug:'Perfect strikes'}
   ]}
 };
 for (const quest of Object.values(hatQuests)) {
@@ -49,20 +55,34 @@ const hatBonuses={
   speed:{id:'robin',label:'fish speed',values:[0,5,10],format:n=>'-'+n+'%'},
   cloud:{id:'propeller',label:'cloud fish spawn rate',values:[0,1.25,1.5,2],format:n=>(n || 1)+'x'},
   flying:{id:'halo',label:'flying fish spawn rate',values:[0,1.25,1.5,2],format:n=>(n || 1)+'x'},
-  rain:{id:'umbrella',label:'rain chance',values:[0,1.5,2,3],format:n=>(n || 1)+'x'}
+  rain:{id:'umbrella',label:'rain chance',values:[0,1.5,2,3],format:n=>(n || 1)+'x'},
+  storm:{id:'rod',label:'storm chance',tiers:[0,1,2,4],values:[0,1.25,1.5,2],format:n=>(n || 1)+'x'},
+  thunder:{id:'rod',label:'thunderstorm chance',tiers:[0,1,2],values:[0,1.5,2],format:n=>(n || 1)+'x'},
+  electrify:{id:'rod',label:'basket electrify chance',tiers:[0,3],values:[0,25],format:n=>(n || settings.basketElectrifyChance)+'%'},
+  frequency:{id:'rod',label:'lightning strike frequency',tiers:[0,4],values:[0,2],format:n=>(n || 1)+'x'}
 };
+
+// Some quests upgrade only a subset of a hat's effects. Seen and selected
+// levels refer to options in that effect's own dropdown.
+function unlockedHatLevel(player,key) {
+  const {id,tiers}=hatBonuses[key];
+  const tier=hatTier(player,id);
+  if (!tiers) return tier;
+  let level=0;
+  while (level+1<tiers.length && tiers[level+1]<=tier) level++;
+  return level;
+}
 
 function hatBonus(player,key) {
   const {id,values}=hatBonuses[key];
   if (player.wearing!==id) return 0;
-  const tier=hatTier(player,id);
-  return values[player.hatLevels?.[key] ?? tier];
+  return values[player.hatLevels?.[key] ?? unlockedHatLevel(player,key)];
 }
 
 function selectHatLevel(player,key,level) {
   const bonus=hatBonuses[key];
   if (!bonus || player.wearing!==bonus.id) return false;
-  const tier=hatTier(player,bonus.id);
+  const tier=unlockedHatLevel(player,key);
   if (!tier || !Number.isInteger(level) || level<0 || level>tier) return false;
   player.hatLevels[key]=level;
 }
@@ -71,8 +91,9 @@ const hats=[
   {id:'fisher',name:"Fisher’s hat",price:10},
   {id:'robin',name:'Robin Hood hat',price:2000},
   {id:'propeller',name:'Propeller hat',price:10000,unlock:'cloud'},
-  {id:'halo',name:'Halo',price:20000,unlock:'flying'},
-  {id:'umbrella',name:'Umbrella hat',price:30000,unlock:'rain'}
+  {id:'halo',name:'Halo',price:15000,unlock:'flying'},
+  {id:'umbrella',name:'Umbrella hat',price:20000,unlock:'rain'},
+  {id:'rod',name:'Lightning rod hat',price:25000,unlock:'lightning'}
 ];
 let sessionProgress = {...emptyProgress};
 const effectDemo=window.parent!==window && new URLSearchParams(location.search).has('effect-preview');
@@ -91,8 +112,7 @@ function validProgress(counts) {
 // Use saved peaks to recover unlocks from before the permanent flags existed.
 function withPlayer(counts) {
   const saved=counts.player;
-  // Preserve discoveries from other versions without including them in this pond.
-  const peak={...saved?.peak};
+  const peak={};
   for (const kind of fishKinds) {
     const best=saved?.peak?.[kind];
     peak[kind]=Number.isSafeInteger(best) ? Math.max(counts[kind],best) : counts[kind];
@@ -102,9 +122,10 @@ function withPlayer(counts) {
     peak,owned,wearing:owned.includes(saved?.wearing) ? saved.wearing : null,hatLevels:{},
     pauseUnlocked:saved?.pauseUnlocked===true || peak.golden>=settings.pauseGoldenThreshold,
     basketUnlocked:saved?.basketUnlocked===true || peak.rain>=settings.basketRainThreshold,
-    questVersion:2,
+    questVersion:Number.isSafeInteger(saved?.questVersion) && saved.questVersion>2 ? saved.questVersion : 2,
     money:Number.isSafeInteger(saved?.money) && saved.money>=0 ? saved.money : 0,
-    shopSeen:saved?.shopSeen===true,seenHats:[],seenEffects:{},
+    sellSeen:saved?.sellSeen===true,shopSeen:saved?.shopSeen===true,gallerySeen:saved?.gallerySeen===true,
+    seenHats:[],seenEffects:{},
     umbrellaStarted:owned.includes('umbrella') && saved?.umbrellaStarted===true
   };
   for (const hat of hats) {
@@ -118,7 +139,7 @@ function withPlayer(counts) {
     counts.player[counter]=owned.includes(id) && Number.isSafeInteger(n)
       ? Math.max(0,Math.min(total,n)) : 0;
   }
-  if (saved?.questVersion!==2) {
+  if ((saved?.questVersion ?? 0)<2) {
     // Preserve unlocked tiers and cloud progress when the rainbow goal grows.
     const propeller=hatQuests.propeller;
     if (counts.player.propellerCatches>=60) {
@@ -129,9 +150,9 @@ function withPlayer(counts) {
     resetRobinStreak(counts.player);
   }
   // Unlocked upgrades default to full strength. Only remember explicit downgrades.
-  for (const [key,{id}] of Object.entries(hatBonuses)) {
+  for (const key of Object.keys(hatBonuses)) {
     const level=saved?.hatLevels?.[key];
-    const tier=hatTier(counts.player,id);
+    const tier=unlockedHatLevel(counts.player,key);
     if (Number.isInteger(level) && level>=0 && level<tier) counts.player.hatLevels[key]=level;
     // Existing saves have no pending notifications for previously unlocked effects.
     const seen=saved?.seenEffects ? saved.seenEffects[key] : tier;
@@ -140,9 +161,15 @@ function withPlayer(counts) {
   return counts;
 }
 
+function rarestFish(counts) {
+  for (let i=fishKinds.length-1;i>=0;i--) {
+    if (counts[fishKinds[i]]>0) return fishKinds[i];
+  }
+}
+
 // Re-evaluate the rarest fish in the current inventory at the start of each sale.
 function saleBreakdown(counts) {
-  const rarest=fishKinds.findLast(kind=>counts[kind]>0);
+  const rarest=rarestFish(counts);
   const minimums=settings.partialSales ? settings.saleMinimums[rarest] : null;
   const keep={},sell={};
   let kept=0,total=0;
@@ -164,13 +191,23 @@ function sellFish(counts,quote) {
   Object.assign(counts,keep);
 }
 
-function addCatch(counts,kind,zone,byHand=true,inStorm=false) {
+function addCatch(counts,kind,details,hand=true,storm=false) {
+  // A cached December 14 game.js passes the zone (often null) and two flags.
+  if (!details || typeof details!=='object') details={zone:details,byHand:hand,inStorm:storm};
+  const {zone,byHand=true,inStorm=false,appearanceAge,bolt}=details;
   counts[kind]++;
   const player=counts.player;
   const quest=hatQuests[player.wearing];
   if (!quest) return;
   const step=quest.steps[hatTier(player,player.wearing)];
-  if (!step) return;
+  if (!step || step.basketStrike) return;
+  if (step.withinMs && !(appearanceAge>=0 && appearanceAge<=step.withinMs)) return;
+  if (step.perStrike) {
+    if (kind!=='lightning' || !bolt) return;
+    // The tally belongs to this bolt only, even if saves are waiting on a lock.
+    const target=step.perStrike==='all' ? bolt.total : step.perStrike;
+    if (++bolt.caught!==target) return;
+  }
   if (step.storm) {
     if (step.storm==='nonRain' && inStorm && kind!=='rain') player.umbrellaStarted=true;
     return;
@@ -229,10 +266,10 @@ function resetHatPurchases(counts) {
 function resetMenuUnlocks(counts) {
   const player=counts.player;
   // A single prior catch keeps the gallery entry without retaining a five-fish unlock.
-  for (const kind of ['rainbow','cloud','flying','rain']) {
+  for (const kind of ['rainbow','cloud','flying','rain','lightning']) {
     player.peak[kind]=Math.max(counts[kind],Math.min(1,player.peak[kind]));
   }
-  player.shopSeen=false;
+  player.sellSeen=player.shopSeen=player.gallerySeen=false;
   player.seenHats=[];
   const worn=hats.find(hat=>hat.id===player.wearing);
   if (worn && !hatUnlocked(player,worn)) removeHat(player,worn);
@@ -257,25 +294,146 @@ function selectHat(player,hat,wear) {
   }
 }
 
-function readProgress() {
-  if (!storageAvailable) return withPlayer({...sessionProgress});
-  let raw;
-  try {
-    raw = localStorage.getItem(progressKey);
-  } catch {
-    storageAvailable = false;
-    return withPlayer({...sessionProgress});
+// Every shipped save has the original four counters. Later fish start at zero.
+const originalCounters=['normal','golden','rainbow','cloud'];
+// December 14 tabs rebuild player from these five hats and six effects.
+// Freeze that contract. New hats and effects are stored by ID outside player.
+const legacyHats=new Set(['fisher','robin','propeller','halo','umbrella']);
+const legacyEffects=new Set(['spawn','margin','speed','cloud','flying','rain']);
+const knownHats=new Set(hats.map(hat=>hat.id));
+const effectKeys=Object.keys(hatBonuses);
+
+// Never write object properties into an array. JSON would drop them silently.
+function isSaveMap(value) {
+  return value!==null && typeof value==='object' && !Array.isArray(value);
+}
+
+function validHatData(entry) {
+  return entry===undefined || (isSaveMap(entry) &&
+    (entry.hatLevels===undefined || isSaveMap(entry.hatLevels)) &&
+    (entry.seenEffects===undefined || isSaveMap(entry.seenEffects)));
+}
+
+function prepareRecord(record) {
+  if (!isSaveMap(record) || !originalCounters.every(kind=>kind in record)) return false;
+  if (!validHatData(record.player)) return false;
+  if (record.hats!==undefined && !isSaveMap(record.hats)) return false;
+  for (const kind of fishKinds) {
+    if (!(kind in record)) record[kind]=emptyProgress[kind];
   }
-  try {
-    const counts = JSON.parse(raw);
-    if (counts && typeof counts==='object') {
-      for (const kind of ['flying','rain','lightning']) {
-        if (!Object.hasOwn(counts,kind)) counts[kind]=0;
-      }
+  // Import the local pre-release preview once. It was never a published format.
+  if (record.rodHat && !record.hats?.rod) {
+    (record.hats??={}).rod=record.rodHat;
+    if (record.rodHat.wearing) record.wearing='rod';
+    delete record.hats.rod.wearing;
+    delete record.rodHat;
+  }
+  return validProgress(record) && hats.every(({id})=>validHatData(record.hats?.[id]));
+}
+
+function loadRecord(record) {
+  const counts={};
+  for (const kind of fishKinds) counts[kind]=record[kind];
+  const saved=record.player;
+  const player=counts.player={...saved};
+  player.sellSeen=record.sellSeen ?? saved?.sellSeen;
+  player.gallerySeen=record.gallerySeen ?? saved?.gallerySeen;
+  player.wearing=saved?.wearing ?? record.wearing;
+  for (const field of ['owned','seenHats']) {
+    if (Array.isArray(saved?.[field])) player[field]=[...saved[field]];
+  }
+  for (const {id} of hats) {
+    const entry=record.hats?.[id];
+    if (legacyHats.has(id) || !entry) continue;
+    if (entry.owned) (player.owned??=[]).push(id);
+    if (entry.seen) (player.seenHats??=[]).push(id);
+    if (hatQuests[id]) player[hatQuests[id].counter]=entry.progress;
+  }
+  for (const field of ['hatLevels','seenEffects']) {
+    if (saved?.[field]) player[field]={...saved[field]};
+    for (const key of effectKeys) {
+      if (legacyEffects.has(key)) continue;
+      const value=record.hats?.[hatBonuses[key].id]?.[field]?.[key];
+      if (value!==undefined) (player[field]??={})[key]=value;
     }
-    if (validProgress(counts)) return withPlayer(counts);
-  } catch { /* A damaged save starts a fresh game. */ }
-  return withPlayer({...emptyProgress});
+  }
+  return withPlayer(counts);
+}
+
+// Patch the freshly read record, never the validated gameplay view. An older
+// pond must leave unfamiliar items, fields and effect choices alone.
+function saveRecord(record,counts) {
+  const {player}=counts;
+  for (const kind of fishKinds) record[kind]=counts[kind];
+  const saved=record.player??={};
+  const currentQuests=saved.questVersion>=2;
+  for (const key of ['money','shopSeen','pauseUnlocked','basketUnlocked','umbrellaStarted','questVersion']) {
+    saved[key]=player[key];
+  }
+  saved.peak={...saved.peak,...player.peak};
+  record.sellSeen=player.sellSeen;
+  record.gallerySeen=player.gallerySeen;
+  delete saved.sellSeen;
+  delete saved.gallerySeen;
+  for (const field of ['owned','seenHats']) {
+    const unknown=Array.isArray(saved[field]) ? saved[field].filter(id=>!knownHats.has(id)) : [];
+    saved[field]=player[field].filter(id=>legacyHats.has(id)).concat(unknown);
+  }
+  // A hat chosen in an older tab wins. Leave an unknown selection alone
+  // until the player explicitly equips something this version understands.
+  if (player.wearing || !saved.wearing || knownHats.has(saved.wearing)) {
+    saved.wearing=legacyHats.has(player.wearing) ? player.wearing : null;
+  }
+  if (player.wearing || knownHats.has(record.wearing)) {
+    record.wearing=saved.wearing ? null : player.wearing;
+  }
+  const entries=record.hats??={};
+  for (const {id} of hats) {
+    const quest=hatQuests[id];
+    const legacy=legacyHats.has(id);
+    const entry=legacy ? saved : (entries[id]??={});
+    if (!legacy) {
+      entry.owned=player.owned.includes(id);
+      entry.seen=player.seenHats.includes(id);
+    }
+    if (!quest) continue;
+    const key=legacy ? quest.counter : 'progress';
+    if (!legacy) delete saved[quest.counter];
+    // A later release may have added more tiers to a completed quest.
+    if (currentQuests && player[quest.counter]===quest.total && entry[key]>quest.total) continue;
+    entry[key]=player[quest.counter];
+  }
+  for (const field of ['hatLevels','seenEffects']) {
+    for (const key of effectKeys) {
+      const {id,values}=hatBonuses[key];
+      const entry=legacyEffects.has(key) ? saved : (entries[id]??={});
+      if (entry!==saved) delete saved[field]?.[key];
+      const levels=entry[field]??={};
+      if (levels[key]>=values.length && player.owned.includes(id) &&
+          (field==='seenEffects' || !(key in player[field]))) continue;
+      if (key in player[field]) levels[key]=player[field][key];
+      else delete levels[key];
+    }
+  }
+  return record;
+}
+
+function readSave() {
+  if (storageAvailable) {
+    try {
+      const raw=localStorage.getItem(progressKey);
+      if (raw===null) return {record:{},counts:withPlayer({...emptyProgress})};
+      const record=JSON.parse(raw);
+      if (prepareRecord(record)) return {record,counts:loadRecord(record)};
+    } catch { /* Storage access or parsing failed. */ }
+    // Keep playing in memory without overwriting an unreadable save.
+    storageAvailable=false;
+  }
+  return {counts:withPlayer({...sessionProgress})};
+}
+
+function readProgress() {
+  return readSave().counts;
 }
 
 function applyProgress(counts) {
@@ -291,7 +449,7 @@ function applyProgress(counts) {
 
 function changeProgress(edit, afterChange) {
   function save() {
-    const counts = readProgress();
+    const {record,counts}=readSave();
     if (edit(counts)===false) {
       applyProgress(counts);
       afterChange?.(false);
@@ -301,7 +459,7 @@ function changeProgress(edit, afterChange) {
     applyProgress(counts);
     if (storageAvailable) {
       try {
-        localStorage.setItem(progressKey,JSON.stringify(counts));
+        localStorage.setItem(progressKey,JSON.stringify(saveRecord(record,counts)));
       } catch { storageAvailable = false; }
     }
     afterChange?.(true);
