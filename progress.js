@@ -418,16 +418,72 @@ function saveRecord(record,counts) {
   return record;
 }
 
+// All releases through December 15 used an unversioned record. Keep the
+// storage key stable. Bump only for incompatible changes and retain readers.
+const saveFormat=1;
+let sawStoredSave=false;
+
+function pauseSaving(reason) {
+  storageAvailable=false;
+  const notice=document.getElementById('save-warning');
+  if (notice) {
+    notice.textContent=reason+' Progress is temporary. Keep this tab open.';
+    notice.hidden=false;
+  }
+}
+
+function decodeSave(raw) {
+  const record=JSON.parse(raw);
+  if (!isSaveMap(record)) return;
+  const version=record.saveFormat;
+  if (version!==undefined && version!==saveFormat) return;
+  if (!prepareRecord(record)) return;
+  return {record,counts:loadRecord(record)};
+}
+
+// Verify the first conversion before replacing an older save. Compare the
+// gameplay view, since the on-disk fields can move between releases.
+function encodeSave(record,counts) {
+  const migrating=record.saveFormat!==saveFormat;
+  const next=saveRecord(record,counts);
+  next.saveFormat=saveFormat;
+  const raw=JSON.stringify(next);
+  if (migrating) {
+    const restored=decodeSave(raw)?.counts;
+    if (!restored || fishKinds.some(kind=>restored[kind]!==counts[kind]) ||
+        restored.player.money!==counts.player.money ||
+        restored.player.wearing!==counts.player.wearing ||
+        counts.player.owned.some(id=>!restored.player.owned.includes(id))) {
+      throw new Error('Save conversion lost progress');
+    }
+  }
+  return raw;
+}
+
 function readSave() {
   if (storageAvailable) {
+    let raw;
     try {
-      const raw=localStorage.getItem(progressKey);
-      if (raw===null) return {record:{},counts:withPlayer({...emptyProgress})};
-      const record=JSON.parse(raw);
-      if (prepareRecord(record)) return {record,counts:loadRecord(record)};
-    } catch { /* Storage access or parsing failed. */ }
-    // Keep playing in memory without overwriting an unreadable save.
-    storageAvailable=false;
+      raw=localStorage.getItem(progressKey);
+    } catch {
+      pauseSaving('Cannot access browser storage.');
+    }
+    if (storageAvailable) {
+      if (raw===null) {
+        if (!sawStoredSave) return {record:{},counts:withPlayer({...emptyProgress})};
+        // A clear or eviction in another tab must not reset this live pond.
+        pauseSaving('The saved pond is missing.');
+      } else {
+        try {
+          const save=decodeSave(raw);
+          if (save) {
+            sawStoredSave=true;
+            return save;
+          }
+        } catch { /* Leave unreadable data untouched. */ }
+        pauseSaving('Cannot read this save.');
+      }
+    }
   }
   return {counts:withPlayer({...sessionProgress})};
 }
@@ -459,8 +515,9 @@ function changeProgress(edit, afterChange) {
     applyProgress(counts);
     if (storageAvailable) {
       try {
-        localStorage.setItem(progressKey,JSON.stringify(saveRecord(record,counts)));
-      } catch { storageAvailable = false; }
+        localStorage.setItem(progressKey,encodeSave(record,counts));
+        sawStoredSave=true;
+      } catch { pauseSaving('Could not save this pond.'); }
     }
     afterChange?.(true);
   }
