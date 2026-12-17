@@ -9,7 +9,7 @@ const raw=JSON.stringify({normal:100,golden:10,rainbow:4,cloud:1,player:{money:5
 const old=JSON.stringify({normal:500,golden:3,rainbow:5,cloud:10});
 const corrupt='{"normal":';
 const damaged=JSON.stringify({normal:'120',golden:7,rainbow:8,player:{money:'5'},unknown:45});
-function page(initial) {
+function page(initial,standalone=false) {
   const data=new Map(Object.entries(initial)), writes=[];
   const storage={
     get length(){return data.size;},
@@ -26,10 +26,10 @@ function page(initial) {
   const elements=Object.fromEntries([...html.matchAll(/ id="([^"]+)"/g)].map(m=>[m[1],node()]));
   const window={addEventListener(){}};
   window.parent=window;
-  const ctx=vm.createContext({window,URL,URLSearchParams,navigator:{},
+  const ctx=vm.createContext({window,URL,URLSearchParams,navigator:{standalone},
     location:new URL('https://example.org/fish-pond/diagnostics.html'),
     localStorage:storage,document:{getElementById:k=>elements[k],createElement:node},
-    Option:function(label,value){this.value=value;},confirm:()=>true});
+    Option:function(label,value){this.label=label;this.value=value;},confirm:()=>true});
   const run=code=>vm.runInContext(code,ctx);
   for(const file of ['balance.js','progress.js'])run(fs.readFileSync(file,'utf8'));
   run(script);
@@ -37,6 +37,32 @@ function page(initial) {
   return {run,data,writes,storage,ctx,ui:elements};
 }
 (async()=>{
+  // The browser and Home Screen app have separate localStorage areas.
+  const releaseKey='fish-pond:previous:'+key;
+  const source=JSON.stringify({...JSON.parse(raw),meta:{saveId:'pond-5',gameVersion:2026121701}});
+  const browser=page({[key]:source,[releaseKey]:old});
+  assert.equal(browser.ui.context.textContent,'Browser');
+  assert.equal(browser.ui.source.children[1].label,'Previous release');
+  let copy;
+  browser.ctx.navigator.clipboard={writeText:v=>{copy=v;}};
+  await browser.ui.copy.onclick();
+  const app=page({},true);
+  assert.equal(app.ui.context.textContent,'Home Screen app');
+  app.ui.paste.value=copy;
+  app.ui.inspect.onclick();
+  assert.match(app.ui.metadata.textContent,/pond-5/);
+  assert.equal(app.writes.length,0);
+  await app.ui.review.onclick();
+  assert.equal(app.data.get(key),source);
+  assert.equal(app.data.size,1);
+  assert.equal(browser.writes.length,0);
+  const fileApp=page({[key]:old},true);
+  fileApp.ui.file.files=[{text:async()=>source}];
+  await fileApp.ui.file.onchange();
+  fileApp.ui.inspect.onclick();
+  await fileApp.ui.review.onclick();
+  assert.equal(fileApp.data.get(key),source);
+  assert.equal(fileApp.data.get(fileApp.writes[0]),old);
   const p=page({[key]:raw,unrelated:'private','fish-pond:v1:/older/':old});
   assert.equal(p.ui.source.children.length,2);
   assert.equal(p.run('candidate'),raw);
