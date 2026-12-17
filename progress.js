@@ -1,5 +1,9 @@
 // A GitHub Pages account can have several games on the same origin.
 const progressKey = 'fish-pond:v1:' + new URL('.',location.href).pathname;
+// Increase for each published release (YYYYMMDD + two-digit revision).
+// This identifies a build for backups, never a requirement for loading.
+const pondRelease=2026121701;
+const previousReleaseKey='fish-pond:previous:'+progressKey;
 const emptyProgress = Object.freeze({normal:0,golden:0,rainbow:0,cloud:0,flying:0,rain:0,lightning:0});
 // Rarity follows the inventory order, independent of the configured prices.
 const fishKinds=Object.keys(emptyProgress);
@@ -422,9 +426,9 @@ function readSave() {
   if (storageAvailable) {
     try {
       const raw=localStorage.getItem(progressKey);
-      if (raw===null) return {record:{},counts:withPlayer({...emptyProgress})};
+      if (raw===null) return {raw,record:{},counts:withPlayer({...emptyProgress})};
       const record=JSON.parse(raw);
-      if (prepareRecord(record)) return {record,counts:loadRecord(record)};
+      if (prepareRecord(record)) return {raw,record,counts:loadRecord(record)};
     } catch { /* Storage access or parsing failed. */ }
     // Keep playing in memory without overwriting an unreadable save.
     storageAvailable=false;
@@ -447,9 +451,39 @@ function applyProgress(counts) {
   renderCounters();
 }
 
+function writeProgress(record,raw) {
+  const meta=isSaveMap(record.meta) ? record.meta : {};
+  const version=meta.gameVersion;
+  // A cached tab must never roll the release marker back.
+  if (version!==undefined && (!Number.isSafeInteger(version) || version>pondRelease)) {
+    localStorage.setItem(progressKey,JSON.stringify(record));
+    return;
+  }
+  const now=Date.now();
+  const stamp={...meta,gameVersion:pondRelease,lastSavedAt:now};
+  if (raw===null) stamp.createdAt=now;
+  try {
+    if (!stamp.saveId) stamp.saveId=globalThis.crypto?.randomUUID?.();
+    localStorage.setItem(progressKey,JSON.stringify({...record,meta:stamp}));
+  } catch {
+    // If optional metadata fails or will not fit, try the original save.
+    localStorage.setItem(progressKey,JSON.stringify(record));
+    return;
+  }
+  if (raw===null || version===pondRelease) return;
+  // Use the exact bytes read before the edit. An import or restore of an
+  // older save must not displace a more recent release's recovery copy.
+  try {
+    const previous=localStorage.getItem(previousReleaseKey);
+    if (previous===null || (JSON.parse(previous).meta?.gameVersion??0)<(version??0)) {
+      localStorage.setItem(previousReleaseKey,raw);
+    }
+  } catch { /* The main save already succeeded. */ }
+}
+
 function changeProgress(edit, afterChange) {
   function save() {
-    const {record,counts}=readSave();
+    const {raw,record,counts}=readSave();
     if (edit(counts)===false) {
       applyProgress(counts);
       afterChange?.(false);
@@ -459,7 +493,7 @@ function changeProgress(edit, afterChange) {
     applyProgress(counts);
     if (storageAvailable) {
       try {
-        localStorage.setItem(progressKey,JSON.stringify(saveRecord(record,counts)));
+        writeProgress(saveRecord(record,counts),raw);
       } catch { storageAvailable = false; }
     }
     afterChange?.(true);

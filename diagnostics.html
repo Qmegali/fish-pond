@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#def0e6">
+<title>Save recovery · Fish Pond</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(#def0e6,#f7f6ed 26rem);min-height:100vh;color:#173e37;font:16px/1.5 system-ui}
+main{max-width:42rem;margin:auto;padding:2rem 1rem 4rem}
+header{display:flex;align-items:center;gap:.65rem;font-weight:750}
+h1,h2,p{margin:.55rem 0} h1{font: bold 2.1rem Georgia} h2{font-size:1.1rem}
+a{color:#196450;display:inline-block;padding:.6rem 0}
+section,details{margin-top:1rem;border:1px solid #cfdfd5;border-radius:16px;background:#fffefa;padding:1rem}
+summary,button{cursor:pointer;font-weight:650}
+button,select,input,textarea{border:1px solid #9bbab0;background:white;padding:.65rem;border-radius:10px;color:inherit;font:inherit;max-width:100%;min-height:44px}
+button{font-weight:650;margin:.4rem .25rem 0 0;background:#eaf4ed}
+button:disabled{opacity:.6;cursor:default}
+select,input,textarea{display:block;width:100%;margin:.3rem 0 .7rem}
+textarea{font:16px monospace;min-height:7rem}
+small,code{display:block;color:#46675e;overflow-wrap:anywhere;font-size:.88rem}
+table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse;margin:.65rem 0}
+th,td{text-align:right;padding:.32rem 0;border-bottom:1px solid #e3ebe5}
+th:first-child,td:first-child{text-align:left}
+#review{background:#196450;color:white;width:100%;border:none}
+#message,#problem{color:#853b15;font-weight:600}
+#message:empty,#problem:empty{display:none}
+#report{white-space:pre-line;overflow-wrap:anywhere}
+</style>
+<main>
+<header><svg width="46" height="28" viewBox="0 0 46 28" aria-hidden="true"><path fill="#237662" d="M1 4L12 11Q29 -8 45 14Q30 35 12 17L1 24Z"/><circle cx="34" cy="12" r="2.3" fill="white"/></svg>Fish Pond</header>
+<h1>Save recovery</h1>
+<p>Check this browser’s pond before making changes. Nothing is sent to a server. Deleted saves can only be recovered if another copy exists.</p>
+<section>
+<h2 id="context">On this device</h2>
+<code id="address"></code>
+<p id="status">Waiting for the save reader. If this stays here, reload the page from the game’s website.</p>
+<label for="source">Inspect a save</label>
+<select id="source" disabled></select>
+<button id="scan">Scan again</button>
+<p id="message" role="status"></p>
+</section>
+<details id="importer"><summary>Open a file or paste a save</summary>
+<p>Use a Fish Pond JSON file or a copy of the raw save. Previewing it leaves your pond untouched.</p>
+<small>Moving from Safari? Export there first. Launch Fish Pond from the Home Screen, tap the fish total ten times, then open Save recovery &amp; transfer. Check that this page says “Home Screen app” before importing. The two copies will play independently.</small>
+<input type="file" id="file" aria-label="Save file" accept=".json,.txt,application/json,text/plain">
+<textarea id="paste" aria-label="Pasted save" placeholder="Paste save here" spellcheck="false"></textarea>
+<button id="inspect">Inspect copy</button>
+</details>
+<section id="panel" hidden>
+<h2 id="title"></h2>
+<code id="key"></code>
+<small id="metadata"></small>
+<p id="problem" role="status"></p>
+<div id="fixes"></div>
+<div id="summary"></div>
+<details><summary>Original data &amp; export</summary>
+<textarea readonly id="raw" aria-label="Original save" spellcheck="false"></textarea>
+<button id="copy">Copy</button><button id="download">Save to file</button>
+<small id="copied" role="status"></small>
+</details>
+<div id="apply" hidden>
+<h2>Replace this pond?</h2>
+<p id="compare"></p>
+<small>Close other Fish Pond tabs first. A copy of the existing save will be kept in this browser before replacement. Export it to Files for safekeeping. To undo, select that backup above and restore it.</small>
+<button id="review">Review restore</button>
+</div>
+</section>
+<p><small>This page sees only this website in the current browser profile. Peaks are historical highs, not a record of what you had before a reset. A local backup can disappear if website data is cleared.</small></p>
+<a href="./">Return to Fish Pond</a>
+</main>
+<script src="balance.js?v=20261215b"></script>
+<script src="progress.js?v=2026121701"></script>
+<script>
+'use strict';
+// Use the released game reader without starting gameplay or its storage listener.
+const settings=releaseBalance;
+storageAvailable=false;
+const el=id=>document.getElementById(id);
+el('context').textContent=navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches
+  ? 'Home Screen app' : 'Browser';
+const backupPrefix='fish-pond:backup:'+progressKey+':';
+const total=c=>fishKinds.reduce((n,k)=>n+c[k],0);
+const count=n=>Number.isSafeInteger(n)&&n>=0;
+function describe(c) {
+  return total(c)+' fish · '+c.player.money+' coins · '+c.player.owned.length+' hats';
+}
+function parse(raw) {
+  const data=JSON.parse(raw);
+  if (!isSaveMap(data) || originalCounters.filter(k=>Object.hasOwn(data,k)).length<2)
+    throw Error('No recognizable Fish Pond counters.');
+  if ('saveFormat' in data && data.saveFormat!==1) throw Error('Unknown save format. Use the matching game version.');
+  return data;
+}
+function read(raw) {
+  const data=parse(raw);
+  if (!prepareRecord(data)) throw Error('The game cannot read this record.');
+  return loadRecord(data);
+}
+function caption(raw) {
+  if (raw===null) return 'No current save';
+  try {return describe(read(raw));} catch {return 'Unreadable save';}
+}
+function repairs(data) {
+  const fields=[];
+  for (const k of fishKinds) {
+    if ((originalCounters.includes(k)||k in data) && !count(data[k])) fields.push(k);
+  }
+  if (isSaveMap(data.player) && 'money' in data.player && !count(data.player.money)) fields.push('money');
+  return fields;
+}
+function repaired(raw,values) {
+  const data=parse(raw);
+  for (const k of repairs(data)) {
+    const v=values[k];
+    if (!/^\d+$/.test(v) || !count(Number(v))) throw Error('Enter a whole number for '+k+'.');
+    (k==='money'?data.player:data)[k]=Number(v);
+  }
+  const result=JSON.stringify(data);
+  read(result);
+  return result;
+}
+function replaceSave(store,expected,next,sourceKey,sourceRaw) {
+  read(next);
+  if (repairs(parse(next)).length) throw Error('Check the invalid values before restoring.');
+  if (next===expected) throw Error('This save already matches your pond.');
+  function check() {
+    if (store.getItem(progressKey)!==expected ||
+        (sourceKey!==null && store.getItem(sourceKey)!==sourceRaw))
+      throw Error('A save changed. Scan again before restoring.');
+  }
+  check();
+  if (expected!==null) {
+    const key=backupPrefix+new Date().toISOString();
+    if (store.getItem(key)!==null) throw Error('Backup already exists. Try again.');
+    store.setItem(key,expected);
+    if (store.getItem(key)!==expected) throw Error('Backup could not be verified. Restore stopped.');
+  }
+  check();
+  store.setItem(progressKey,next);
+  if (store.getItem(progressKey)!==next) throw Error('Could not verify the result. Scan again and inspect the backup.');
+}
+
+let current,sourceKey,original,candidate,busy=false;
+function message(s) {el('message').textContent=s;}
+function scan(note='') {
+  el('panel').hidden=true;
+  el('source').replaceChildren();
+  el('source').disabled=true;
+  current=undefined;
+  message(note);
+  el('address').textContent=location.origin+' · '+progressKey;
+  try {
+    const keys=[];
+    for (let i=0;i<localStorage.length;i++) {
+      const k=localStorage.key(i);
+      if (k?.startsWith('fish-pond:') && k!==progressKey) keys.push(k);
+    }
+    current=localStorage.getItem(progressKey);
+    if (current!==null) keys.unshift(progressKey);
+    for (const k of keys) {
+      const label=k===progressKey?'Current pond':k===previousReleaseKey?'Previous release':k.startsWith(backupPrefix)?
+        'Backup · '+new Date(k.slice(backupPrefix.length)).toLocaleString():k;
+      el('source').add(new Option(label,k));
+    }
+    el('status').textContent=caption(current)+' · '+(keys.length-(current!==null))+' other records';
+    el('source').disabled=!keys.length;
+    if (keys.length) selectSave();
+  } catch {
+    current=undefined;
+    el('status').textContent='Storage unavailable. You can still inspect and export a copy.';
+  }
+}
+function selectSave() {
+  const k=el('source').value;
+  try {
+    const raw=localStorage.getItem(k);
+    if (raw===null) throw Error();
+    inspect(k,raw);
+  } catch {el('panel').hidden=true;message('Cannot read this save. Scan again.');}
+}
+function summary(c) {
+  const box=el('summary'), table=document.createElement('table');
+  const p=c.player;
+  function row(values) {
+    const tr=table.insertRow();
+    for (const v of values) tr.insertCell().textContent=v;
+  }
+  row(['Fish','Now','Peak']);
+  for (const k of fishKinds) row([k,c[k],p.peak[k]]);
+  const report=document.createElement('p');
+  report.id='report';
+  report.textContent=[describe(c),'Wearing: '+(p.wearing||'none'),
+    'Pause: '+(p.pauseUnlocked?'yes':'no')+' · Basket: '+(p.basketUnlocked?'yes':'no'),
+    ...hats.filter(h=>p.owned.includes(h.id)).map(h=>h.name+' · quest '+(p[hatQuests[h.id]?.counter]??'—'))].join('\n');
+  box.replaceChildren(table,report);
+}
+function preview(raw) {
+  const c=read(raw);
+  candidate=raw;
+  summary(c);
+  el('problem').textContent='';
+  el('title').textContent=raw!==original?'Repair preview':sourceKey===progressKey?'Current pond · readable':'Restore preview';
+  el('compare').textContent='Current: '+caption(current)+'. After restore: '+describe(c)+'.';
+  el('apply').hidden=current===undefined || current===candidate;
+}
+function inspect(key,raw) {
+  sourceKey=key; original=raw; candidate=null;
+  el('panel').hidden=false;
+  el('apply').hidden=true;
+  el('fixes').replaceChildren();
+  el('summary').replaceChildren();
+  el('title').textContent=key===progressKey?'Current pond':key===null?'Imported copy':'Stored copy';
+  el('key').textContent=key||'Preview only';
+  el('metadata').textContent='';
+  el('raw').value=raw;
+  el('copied').textContent='';
+  try {
+    const data=parse(raw), fields=repairs(data);
+    const meta=data.meta;
+    const date=n=>Number.isSafeInteger(n) && n>0 && n<=8640000000000000 ? new Date(n).toLocaleString() : 'unknown';
+    el('metadata').textContent=isSaveMap(meta)
+      ? ['Created: '+date(meta.createdAt),'Last game save: '+date(meta.lastSavedAt),
+        'Build: '+(Number.isSafeInteger(meta.gameVersion)?meta.gameVersion:'unknown'),
+        'Save ID: '+(typeof meta.saveId==='string'?meta.saveId:'unknown')].join(' · ')
+      : 'This copy has no save history information.';
+    if (!fields.length) return preview(raw);
+    el('problem').textContent='Missing or invalid values. Only fill in counts you know. Check the original data below.';
+    const inputs={};
+    for (const k of fields) {
+      const label=document.createElement('label'), input=document.createElement('input');
+      const value=k==='money'?data.player.money:data[k];
+      label.textContent=k+' · original '+(JSON.stringify(value)??'missing').slice(0,70);
+      input.inputMode='numeric';
+      if (typeof value==='string' && /^\d+$/.test(value)) input.value=value;
+      input.oninput=()=>{candidate=null;el('apply').hidden=true;el('summary').replaceChildren();};
+      inputs[k]=input;
+      label.append(input); el('fixes').append(label);
+    }
+    const btn=document.createElement('button');
+    btn.textContent='Preview repair';
+    btn.onclick=()=>{
+      try {preview(repaired(raw,Object.fromEntries(fields.map(k=>[k,inputs[k].value.trim()]))));}
+      catch (e) {el('problem').textContent=e.message;}
+    };
+    el('fixes').append(btn);
+  } catch (e) {
+    el('problem').textContent=(e instanceof SyntaxError?'Incomplete or invalid JSON.':e.message)+' Keep the original and try another copy.';
+  }
+}
+el('scan').onclick=()=>scan();
+el('source').onchange=()=>{message('');selectSave();};
+el('inspect').onclick=()=>{
+  message('');
+  el('source').selectedIndex=-1;
+  inspect(null,el('paste').value);
+  el('importer').open=false;
+};
+el('file').onchange=async()=>{
+  const file=el('file').files[0];
+  if (!file) return;
+  el('paste').value='';
+  try {el('paste').value=await file.text();}
+  catch {message('Could not open the file. Try pasting its contents.');}
+};
+el('copy').onclick=async()=>{
+  try {await navigator.clipboard.writeText(original);el('copied').textContent='Copied.';}
+  catch {el('raw').select();el('copied').textContent='Use Copy on the selected text.';}
+};
+el('download').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([original],{type:'application/json'}));
+  a.download='fish-pond-'+Date.now()+'.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+};
+el('review').onclick=async()=>{
+  if (busy || candidate===null || current===undefined) return;
+  const args=[current,candidate,sourceKey,original];
+  if (!confirm('Replace the current pond?\n'+el('compare').textContent+'\nThis replaces progress, without merging it.')) return;
+  busy=true;
+  el('review').disabled=true;
+  try {
+    const write=()=>replaceSave(localStorage,...args);
+    if (navigator.locks) await navigator.locks.request(progressKey,write);
+    else write();
+    scan('Restored and verified. Reopen Fish Pond to play.');
+  } catch (e) {
+    el('problem').textContent=e.name==='QuotaExceededError'?'Storage full. Restore stopped. Export your save first.':e.message;
+  } finally {busy=false;el('review').disabled=false;}
+};
+scan();
+</script>
+</html>
