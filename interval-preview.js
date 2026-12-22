@@ -115,7 +115,8 @@ function updateRateCurve() {
   const selected=curveCount.valueAsNumber;
   const {fraction,scale}=projectedPhase();
   const compare=compareRelease.checked;
-  const key=JSON.stringify([limit,curvePhase.value,compare,canvas.clientWidth,settings,sessionProgress.player.wearing,hatIntervalScale()]);
+  const key=JSON.stringify([limit,curvePhase.value,compare,canvas.clientWidth,settings,hatIntervalScale(),
+    hatBonus(sessionProgress.player,'spawn'),hatBonus(sessionProgress.player,'cloud'),hatBonus(sessionProgress.player,'flying')]);
   const countsAt=n=>fishKinds.map(kind=>curvePath[n][kind]);
   function ratesAt(n) {
     const counts=countsAt(n);

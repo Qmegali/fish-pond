@@ -28,7 +28,7 @@ let phase = 'normal', phaseStart = 0, phaseEnd = Infinity;
 let scheduleTime = 0, progress = 0, pendingWait = null;
 let swell=null, nextSwell=Infinity, swellGap=null;
 
-function catchBonus(stage,count) {
+function catchBonus(stage,count=0) {
   return Math.min(stage.cap,Math.min(count,stage.count)*stage.rate);
 }
 
@@ -36,6 +36,7 @@ function swellRates(atCap=false,counts=sessionProgress) {
   const total=counts===sessionProgress ? score : Object.values(counts).reduce((sum,n)=>sum+n,0);
   function bonus(rows) {
     return rows.reduce((sum,row,i)=>{
+      if (i>fishKinds.length) return sum;
       const catches=atCap ? Infinity : i===0 ? total : counts[fishKinds[i-1]];
       return sum+catchBonus(row,catches);
     },0);
@@ -137,7 +138,7 @@ function lullFraction(time) {
 }
 
 function hatIntervalScale() {
-  return 1-hatBonus(sessionProgress.player,'spawn')/100;
+  return 1/sharkSpawnRate();
 }
 
 // Rain and the interval previews use the current bounds after catch bonuses.

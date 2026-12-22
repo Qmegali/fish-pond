@@ -11,7 +11,8 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
     body { color: #253f37; font-family: "Courier New", monospace; }
-    main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: pinch-zoom; }
+    /* Keep simultaneous taps and basket drags in the pond. Menus sit outside main. */
+    main { position: relative; height: 100%; overflow: hidden; isolation: isolate; background: #cde5dd; touch-action: none; }
     main, main button, #menu-close, canvas, svg, img, .fish-window {
       -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
     }
@@ -19,9 +20,12 @@
     canvas { display: block; image-rendering: pixelated; }
     #pond, #school { position: absolute; inset: 0; width: 100%; height: 100%; }
     #school { isolation: isolate; }
+    .depth-effects { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
     #school.can-catch { cursor: pointer; }
     .catch-zone { display:none; position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; opacity:.42; z-index:2; }
     .show-hitboxes .fish:enabled .catch-zone { display:block; }
+    .crew-margins { display:none; pointer-events:none; opacity:.42; stroke-linejoin:round; }
+    .show-hitboxes .crew-margins { display:inline; }
     .bolt-zones { display:none; fill:#00827f; opacity:.55; pointer-events:none; }
     .show-hitboxes .bolt-zones { display:inline; }
     .bolt .bolt-zones path { stroke:#00827f; pointer-events:none; }
@@ -47,7 +51,7 @@
       pointer-events: none;
     }
     #count { font-size:clamp(2.5rem,6vw,4.5rem); letter-spacing:-.055em;
-      color:#253f37; pointer-events:auto; touch-action:manipulation; cursor:default; }
+      color:#253f37; pointer-events:auto; cursor:default; }
     .score-row { display:contents; font-size:var(--label-size,inherit); letter-spacing:-.035em; }
     .scores.paired .score-row, .score-sample {
       display:flex;
@@ -61,6 +65,13 @@
     .score-dot { transform:translate(-.2em,.12em) scale(1.9); }
     .scores:not(.paired) .score-row .score-dot { display:none; }
     #flying-count { color: #456782; text-shadow: -1px 1px #fff7d4, -2px 2px #adc8d2; }
+    #pirate-count { color:#633c32; text-shadow:1px 1px #ffdf9a; }
+    .pirate-ship { position:absolute; left:0; top:0; height:auto; overflow:visible; pointer-events:none; }
+    .pirate-ship [role=button] { cursor:pointer; }
+    .pirate-ship .above-water > image { image-rendering:pixelated; pointer-events:none; }
+    .pirate-ship .crew-target { pointer-events:visiblePainted; }
+    .pirate-ship .ship-front, .pirate-ship .ship-back, .ship-wheel path, .ship-wheel circle { pointer-events:visiblePainted; }
+    .pirate-ship [role=button]:focus-visible { outline:2px solid #fff1bd; }
     #rain-count { color: #1b6179; background: linear-gradient(#20677e 35%,#44899f 50%,#135871 65%);
       background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 1px #c4eceb); }
     #lightning-count { color: #fff5a5; -webkit-text-stroke: .08em #775823; paint-order: stroke fill;
@@ -218,6 +229,7 @@
     #stage-bound button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
     #debug button[aria-pressed="true"] { background: #3e6053; border-color: #3e6053; color: white; }
     #debug fieldset.counts { display: grid; grid-template-columns: repeat(auto-fit,minmax(4rem,1fr)); gap: .4rem; }
+    #debug .counts small { grid-column:1/-1; }
     #debug .counts label { display: grid; gap: .12rem; justify-content: stretch; }
     #debug .counts label input { width: 100%; min-width: 0; }
     #interval-preview figure { margin: .5rem 0; font-size: .82rem; }
@@ -334,13 +346,18 @@
     #menu-close { border:none; box-shadow:none; background:none; font-size:1.55rem; min-height:2rem; padding:0; width:2rem; }
     #menu-money { color:#17703a; font-weight:bold; font-size:1.12rem; margin-left:auto; }
     #pond-menu[data-view="home"] { width:min(18rem,calc(100% - 1.5rem)); }
+    #pond-menu[data-view="stats"] { width:27rem; max-width:calc(100% - 1rem); }
     #menu-options:not([hidden]) { display:grid; gap:.8rem; padding:.25rem 0 .4rem; }
-    #menu-options button, .hat-action { position:relative; }
+    #menu-options button, .hat-action, #fish-list button { position:relative; }
     .new-option::after { content:''; position:absolute; top:-6px; right:-6px; box-sizing:border-box; width:15px; height:15px;
       background:#ffda37; border:2px solid #675626; border-radius:50%; pointer-events:none; }
     #sale-list, .menu-list { min-height:0; overflow:auto; overscroll-behavior:contain; }
     #sale-list { font-size:clamp(.75rem,3.65vw,.94rem); line-height:1.9; white-space:nowrap; }
-    .price-line { display:flex; align-items:baseline; gap:.5em; justify-content:space-between; }
+    #stats-list { font-size:clamp(.75rem,3.25vw,.94rem); line-height:1.9; text-wrap:balance; letter-spacing:-.025em; }
+    .stat-total { font-weight:bold; }
+    .stat-kind { padding-left:1rem; }
+    .stat-time + div { margin-top:.45rem; padding-top:.45rem; border-top:1px solid rgb(73 103 91 / 22%); }
+    .price-line, #stats-list > div { display:flex; align-items:baseline; gap:.5em; justify-content:space-between; }
     .price-line:last-of-type { font-weight:bold; margin-top:.35rem; border-top:2px solid #799185; padding-top:.25rem; }
     .kept-fish { display:grid; grid-template-columns:1fr 1fr; margin-top:.75rem; padding:.55rem; line-height:1.65;
       background:#e1ead6; border-radius:4px; }
@@ -353,7 +370,9 @@
     .hat-effect { display:grid; gap:.35rem; background:#305448; color:#fff9cb; padding:.35rem .45rem; border-radius:4px;
       white-space:pre-line; line-height:1.45; font-size:.86em; letter-spacing:-.04em; }
     .quest-progress { display:block; color:#f3f1dc; }
-    .quest-progress:not(:first-child) { border-top:1px solid #74958a; padding-top:.3rem; }
+    .quest-progress.new-option { position:relative; padding-right:1rem; }
+    .quest-progress.new-option::after { width:12px; height:12px; top:calc(50% - 6px); right:0; }
+    .quest-progress:not(:first-child, s + .quest-progress) { border-top:1px solid #74958a; padding-top:.3rem; }
     .bonus-line { display:flex; align-items:center; gap:.35rem; }
     .bonus-picker { position:relative; flex:none; }
     .bonus-picker select { appearance:none; -webkit-appearance:none; cursor:pointer;
@@ -372,12 +391,14 @@
     .fish-window .fish { position:relative; transform:scaleX(-1); }
     .fish-window .fish-art { will-change:auto; }
     .fish-window .fish > svg { width:100%; height:100%; }
+    .fish-window .pirate > svg { overflow:visible; }
     .fish-window canvas { position:absolute; inset:0; width:100%; height:100%; }
     .fish-window.eating .fish { visibility:hidden; }
     #menu-message { font-size:.9rem; }
     #menu-message:empty { display:none; }
     @media(max-width:370px) {
       .pond-menu { padding:.7rem; }
+      #stats-list { letter-spacing:-.055em; }
       .pond-menu header, .pond-menu footer { gap:.3rem; }
       .pond-menu h2, #menu-money { font-size:1rem; }
       .menu-row { gap:.5rem; }
@@ -491,6 +512,30 @@
           <use href="#hat-rod-near-base" fill="#ffe435"/>
           <path d="M22.99 18.66L30.76 6.94" fill="none" stroke="#fffbb2" stroke-width="1.63" opacity="1"/>
           <path d="M27.56 -0.57L35.18 -11.73" fill="none" stroke="#fffbb2" stroke-width="1.6" opacity="1"/>
+        </g>
+        <path id="shark-body" d="M27.31 19.93C62.04 24.28 99 32.9 139 48.9C180 64.9 202.8 103 218.8 133.4C226.8 137.6 258.8 131.2 271.8 146.4Q277.8 152 267.8 150.8C242.8 147.8 220.8 160.4 214.6 182.4Q212.6 196.4 201.2 187.4Q190.8 175.4 196.6 155.4C194.8 118.15 175 108.15 146 112.15C126 114.15 112 114.05 90 110.05C52.16 101.01 17.92 57.99 20.67 24.04Q21.37 19.09 27.31 19.93Z"/>
+        <path id="shark-fin" d="M101 93.05Q98 141.05 115.4 161.05C120.73 165.05 122.22 162.91 123.4 158.05L139 94.05"/>
+        <clipPath id="shark-profile"><use href="#shark-body"/></clipPath>
+        <g id="hat-shark" transform="translate(0 1) scale(.41)" stroke="#2b425b" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#shark-fin" fill="#55779e" transform="translate(-44 -5)"/>
+          <g transform="translate(-2 -6.1)">
+            <path fill="#789fcd" d="M100 56Q121 22 154 16Q163 14 159 23Q150 42 156 72Z"/>
+            <path fill="#abc9eb" stroke="none" d="M115 48Q131 28 152 22Q136 34 130 52Z"/>
+          </g>
+          <use href="#shark-body" fill="#789fcd" stroke="none"/>
+          <g clip-path="url(#shark-profile)">
+            <path fill="#fffae9" stroke="none" d="M12.05 27.88C38.75 53.5 73.39 51.3 110 101.05C140 101.15 173.8 90.15 189.8 130.35L159 135.05 6 135.05Z"/>
+            <path fill="none" stroke="#badbf4" stroke-width="7" d="M30 34.5Q42 34.5 55.5 38.52" transform="rotate(8 65 53.51)"/>
+            <circle cx="68.5" cy="48.5085" r="8.7" fill="#121d2a" stroke="none" transform="rotate(8 65 53.51)"/>
+            <path fill="none" stroke-width="4" d="M97 76Q93 83 98 90M106 79Q102 86 107 93M115 82Q111 89 116 96" transform="translate(-3 -18.49)"/>
+            <path fill="#8b3748" stroke="#492c3a" stroke-width="4" d="M10 69.16L32 67.16Q52.33 62.66 72.65 73.66Q77.65 81.89 68.65 81.74Q52 80.86 10 83.86Z" transform="rotate(8 65 53.51) translate(1.88 -0.96)"/>
+            <path fill="#fff" stroke="none" d="M42.37 67.77L51.72 68.34 46.04 74.92ZM56.59 69.29L65.94 72.35 60.27 77.68Z" transform="rotate(8 65 53.51) translate(1.88 -0.96)"/>
+          </g>
+          <use href="#shark-body" fill="none"/>
+          <g>
+            <use href="#shark-fin" fill="#789fcd"/>
+            <path fill="#5277a2" stroke="none" d="M105 105.05Q105 135.05 123.4 148.05Q119.4 158.05 118.4 157.05Q103 144.05 105 104.05Z"/>
+          </g>
         </g>
         <g id="hat-halo" fill="none" transform="rotate(-9 60 42)">
           <ellipse cx="60" cy="42" rx="46" ry="15" stroke="#ffe572" stroke-width="21" opacity=".42"/>
@@ -639,8 +684,102 @@
       <output id="flying-count" aria-label="Flying fish caught" aria-live="polite" aria-atomic="true" hidden>0 flying fish</output>
       <output id="rain-count" aria-label="Rain fish caught" aria-live="polite" hidden>0 rain fish</output>
       <output id="lightning-count" aria-label="Lightning fish caught" aria-live="polite" hidden>0 lightning fish</output>
+      <output id="pirate-count" aria-label="Pirate fish caught" aria-live="polite" hidden>0 pirate fish</output>
     </div>
     <div id="school" aria-label="Jumping fish"><div id="storm-targets"></div></div>
+    <template id="pirate-ship">
+      <svg class="pirate-ship" viewBox="0 0 176 182" aria-label="Pirate ship">
+        <g class="ship-facing">
+          <defs>
+            <clipPath class="waterline-clip" clipPathUnits="userSpaceOnUse"><rect width="176" height="160"/></clipPath>
+            <linearGradient class="wake-fade" x1="0%" x2="100%">
+              <stop stop-color="#f4f4d8" stop-opacity="0"/>
+              <stop offset=".35" stop-color="#f4f4d8" stop-opacity=".6"/>
+              <stop offset="1" stop-color="#f4f4d8"/>
+            </linearGradient>
+          </defs>
+          <g class="ship-wake" shape-rendering="crispEdges" pointer-events="none">
+            <path class="wake-trail" opacity=".42"/>
+            <path class="wake-crests" opacity=".65"/>
+          </g>
+          <g class="above-water">
+            <image class="ship-wind" href="pirate-ship-back.png" width="5280" height="182"/>
+            <g class="ship-back" fill="transparent" transform="scale(2)">
+              <path d="M32 12H35V19H57V21H10V19H32Z M13 45H56V46H57V48H35V65H51V70H19V65H32V48H16V50H15V52H14V54H13V56H12V57H11V59H10V60H19V64H3V60H9V59H10V57H11V56H12V54H13V52H14V50H15V48H10V46H13Z M57 45H58V46H59V47H60V48H61V50H62V51H63V52H64V53H65V54H66V56H67V57H68V58H69V59H70V60H71V62H72V63H73V64H72V63H71V64H51V60H69V59H68V58H67V57H66V56H65V54H64V53H63V52H62V51H61V50H60V48H59V47H58V46H57Z"/>
+              <path class="pennant-mask" d="M26 3H27V12H26V9H19V10H15V11H11V10H7V9H3V8H8V7H6V6H3V4H7V5H11V6H15V5H19V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H17V10H13V11H9V10H6V9H3V8H8V7H5V6H3V4H5V5H9V6H13V5H17V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H15V10H11V11H7V10H3V9H8V8H6V7H3V5H7V6H11V5H15V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H13V10H9V11H6V10H3V9H8V8H5V7H3V5H5V6H9V5H13V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H11V10H6V11H3V10H5V9H8V8H3V6H7V5H11V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H21V10H18V9H9V10H6V11H3V10H5V9H8V8H3V6H5V5H9V4H18V5H21V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H21V10H16V9H6V10H3V9H5V8H8V7H3V5H7V4H16V5H21V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H22V10H20V11H18V10H14V9H6V10H3V9H5V8H8V7H3V5H5V4H14V5H18V6H20V5H22V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H22V10H20V11H17V10H12V9H3V8H7V7H8V6H3V4H12V5H17V6H20V5H22V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H22V10H19V11H15V10H11V9H3V8H7V7H8V6H3V4H11V5H15V6H19V5H22V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H21V10H18V11H14V10H10V9H3V8H7V7H8V6H3V4H10V5H14V6H18V5H21V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H20V10H17V11H12V10H6V9H3V8H8V7H5V6H3V4H5V5H12V6H17V5H20V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H23V10H19V11H3V10H7V9H8V8H3V6H19V5H23V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H25V10H23V11H21V12H19V13H17V14H14V15H5V14H9V13H10V12H5V10H14V9H17V8H19V7H21V6H23V5H25V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V9H24V10H23V11H22V12H21V13H20V14H19V15H18V16H17V17H16V18H8V17H12V16H8V14H14V13H16V12H18V11H19V10H20V9H21V8H22V7H23V6H24V5H25V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V10H25V12H24V14H23V15H22V16H21V18H20V19H13V18H14V17H16V16H17V15H18V14H19V13H20V12H21V10H22V8H23V6H24V5H25V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V11H25V15H24V18H23V19H20V17H21V14H22V11H23V6H24V5H25V4H26Z M32 9H35V12H32Z"/>
+              <path class="pennant-mask" display="none" d="M26 3H27V12H26V19H23V6H24V5H25V4H26Z M32 9H35V12H32Z"/>
+              <path class="sail-mask" d="M13 21H56V23H57V24H58V26H59V29H60V38H59V41H58V43H57V45H13V44H14V43H15V41H16V38H17V29H16V26H15V24H14V23H13Z"/>
+              <path class="sail-mask" display="none" d="M13 21H56V23H57V26H58V28H59V31H60V36H59V39H58V41H57V45H13V44H14V41H15V39H16V36H17V31H16V28H15V26H14V23H13Z"/>
+            </g>
+            <g class="ship-wheel" pointer-events="none" aria-hidden="true">
+              <path fill="#765e40" d="M-2 0h4v9h-4z"/>
+              <g fill="none" stroke="#55442f" stroke-linecap="square">
+                <path stroke-width="1.5" d="M0-9V9m-9-9H9m-15.5-6.5 13 13m0-13-13 13"/>
+                <circle r="6.7" stroke-width="2"/>
+              </g>
+              <circle r="2.3" fill="#55442f"/>
+            </g>
+            <g class="crew"></g>
+            <image href="pirate-ship-front.png" width="176" height="182"/>
+            <!-- The near walls shield the hidden part of each crew target. -->
+            <path class="ship-front" fill="transparent" transform="scale(2)" d="M24 9H43V11H41V15H39V16H28V15H26V11H24Z M85 55H87V56H88V58H86V59H85V60H83V61H81V62H79V63H77V64H75V65H73V66H72V67H71V68H70V69H69V70H68V71H67V72H66V73H65V74H64V75H63V76H62V77H61V78H60V79H59V80H58V81H57V82H56V83H55V84H13V83H12V81H11V80H10V78H9V77H8V75H7V74H6V73H5V70H4V67H3V64H2V61H18V62H19V63H20V64H21V65H22V66H49V65H50V64H51V63H52V62H53V61H72V60H75V59H78V58H80V57H83V56H85Z"/>
+          </g>
+          <g class="hull-ripples" shape-rendering="crispEdges" pointer-events="none">
+            <path class="hull-wash" fill="var(--water-1)" opacity=".85"/>
+            <path class="contact-foam" fill="#f4f4d8" opacity=".85"/>
+          </g>
+          <g class="crew-margins" aria-hidden="true"></g>
+        </g>
+      </svg>
+    </template>
+    <template id="pirate-crew">
+      <svg><g role="button" tabindex="0">
+        <use href="#emoji-outline" fill="transparent" class="crew-target"/>
+        <image href="fish.png" width="100" height="100" clip-path="url(#sprite-material)" class="crew-target"/>
+        <g class="bandana crew-target">
+          <path fill="#a73734" d="M72 33Q77 21 89 23C87 29 82 32 76 34Q84 34 87 40C80 41 74 39 72 33Z"/>
+          <path fill="#c9433d" d="M15 33C20 19 27 12 37 11C53 10 65 20 75 31Q80 36 75 39C59 46 38 37 17 39Q12 38 15 33Z"/>
+          <path fill="#dd5550" d="M19 30C25 10 43 9 57 19Q34 9 19 30Z"/>
+          <path fill="#b23a36" d="M14 35C31 31 53 41 76 34L77 37C65 46 37 37 17 39Q13 39 14 35Z"/>
+          <path fill="#a53632" d="M69 32Q71 28 76 29L80 32Q81 38 75 39L70 38Z"/>
+          <g fill="#fff3e5">
+            <circle cx="24" cy="30" r="2.6"/><circle cx="34" cy="20" r="2.5"/>
+            <circle cx="41" cy="31" r="2.6"/><circle cx="51" cy="23" r="2.5"/>
+            <circle cx="61" cy="32.5" r="2.6"/>
+          </g>
+        </g>
+        <g class="captain-hat crew-target">
+          <path fill="#242932" d="M21.1125 34.95Q13.5125 35.9475 10.6625 31.3875C8.886 28.5375 7.3375 25.6875 7.3375 22.8375C7.3375 16.425 13.75 17.375 18.025 17.1375C28 16.615 18.5 -3.05 32.75 -10.65C41.3 -15.875 53.65 -13.975 59.35 -6.85C67.9 3.6 60.3 16.9 72.175 18.325C79.3 19.1325 86.9 14.7625 86.9 25.6875Q86.1875 31.15 82.8625 36.6125Q80.0125 41.3625 72.65 39.8425C54.6 35.6625 37.2625 32.575 21.1125 34.95Z"/>
+          <path fill="#4b5360" d="M28 10.4C28.3 -2 34 -8.8 46.1 -7.6Q33.2 -5.6 28 10.4Z"/>
+          <path fill="#12151c" d="M10.6625 31.3875C25.4 25.25 43.4 29.75 58 31.55Q78.2 33.5 86.9 25.6875Q86.1875 31.15 82.8625 36.6125Q80.0125 41.3625 72.65 39.8425C54.6 35.6625 37.2625 32.575 21.1125 34.95Q13.5125 35.9475 10.6625 31.3875Z"/>
+          <path fill="none" stroke="#dbb562" stroke-width="2.2325" stroke-linecap="round" stroke-linejoin="round" d="M15.4125 31.9575Q10.1875 25.6875 10.1875 22.8375C10.1875 19.9875 13.5125 20.225 18.5 19.9875C30.85 19.275 21.35 -1.15 34.175 -8.18C41.3 -12.55 51.75 -11.6 57.07 -4.95C65.05 4.55 57.45 19.75 71.9375 21.175C79.3 22.125 84.05 17.85 84.05 25.6875Q83.3375 32.1 78.1125 36.1375"/>
+          <g transform="translate(43.01 9.3) scale(1.09794 1.11113)" fill="#f6efda">
+            <path fill-rule="evenodd" d="M-8.6 -3.55C-8.6 -11.55 7.8 -11.55 7.8 -3.55Q7.8 .55 3.65 1.25L3.65 3.15Q3.65 4 2.8 4H-3.6Q-4.45 4 -4.45 3.15V1.25Q-8.6 .55 -8.6 -3.55ZM-6.27 -2.35a2.47 2.42 0 1 0 4.94 0a2.47 2.42 0 1 0 -4.94 0ZM.53 -2.35a2.47 2.42 0 1 0 4.94 0a2.47 2.42 0 1 0 -4.94 0Z"/>
+            <path stroke="#f6efda" stroke-width="2.4" stroke-linecap="round" d="M-8.8 5.3L7.8 12M7.8 5.3L-8.8 12"/>
+            <circle cx="-8.8" cy="5.3" r="1.55"/>
+            <circle cx="7.8" cy="12" r="1.55"/>
+            <circle cx="7.8" cy="5.3" r="1.55"/>
+            <circle cx="-8.8" cy="12" r="1.55"/>
+          </g>
+        </g>
+      </g></svg>
+    </template>
     <canvas id="fine-effects" aria-hidden="true"></canvas>
     <div id="storm-flash" aria-hidden="true"></div>
     <button id="pause" hidden disabled type="button" aria-label="Pause game" aria-keyshortcuts="P" title="Pause game (P)"></button>
@@ -667,12 +806,14 @@
     </header>
     <div id="menu-options">
       <button id="sell-fish" type="button">Sell fish</button>
-      <button id="buy-hats" type="button">Buy hats</button>
+      <button id="buy-hats" type="button">Hats</button>
       <button id="open-gallery" type="button" hidden>Fish gallery</button>
+      <button id="open-stats" type="button" hidden>Stats</button>
     </div>
     <div id="sale-list" hidden></div>
     <div id="hat-list" class="menu-list" hidden></div>
     <div id="fish-list" class="menu-list" hidden></div>
+    <div id="stats-list" class="menu-list" hidden></div>
     <footer hidden>
       <button id="menu-back" type="button">Go back</button>
       <button id="start-sale" class="sell" type="button">Sell fish</button>
@@ -724,6 +865,7 @@
       <div id="effect-pane"></div>
     </details>
     <fieldset class="counts"><legend>Catch counts</legend>
+      <small>Increases count as hand catches. Decreases only change inventory.</small>
       <label>Normal <input type="number" id="debug-normal-count" min="0" step="1" required></label>
       <label>Golden <input type="number" id="debug-golden-count" min="0" step="1" required></label>
       <label>Rainbow <input type="number" id="debug-rainbow-count" min="0" step="1" required></label>
@@ -731,6 +873,7 @@
       <label>Flying <input type="number" id="debug-flying-count" min="0" step="1" required></label>
       <label>Rain <input type="number" id="debug-rain-count" min="0" step="1" required></label>
       <label>Lightning <input type="number" id="debug-lightning-count" min="0" step="1" required></label>
+      <label>Pirate <input type="number" id="debug-pirate-count" min="0" step="1" required></label>
     </fieldset>
     <fieldset>
       <legend>Spawn rate</legend>
@@ -916,6 +1059,13 @@
       <button type="button" data-preview-weather="rain">Preview rainstorm</button>
       <button type="button" data-preview-weather="thunder">Preview thunderstorm</button>
     </details>
+    <details><summary>Pirate ships</summary>
+      <label>Lightning catches to unlock <input name="pirateThreshold" type="number" min="0" step="1" required></label>
+      <label>Chance per second at unlock (%) <input name="pirateBase" type="number" min="0" max="100" step="any" required></label>
+      <label>Gain per further lightning catch (%) <input name="pirateStep" type="number" min="0" max="100" step="any" required></label>
+      <label>Maximum chance per second (%) <input name="pirateCap" type="number" min="0" max="100" step="any" required></label>
+      <button type="button" id="preview-ship">Sail a pirate ship</button>
+    </details>
     <details><summary>Unlocks</summary>
       <label>Golden catches to unlock pause <input type="number" name="pauseGoldenThreshold" min="0" max="1000000" step="1" required></label>
       <label>Enable basket <input type="checkbox" id="basket-enabled"></label>
@@ -967,17 +1117,19 @@
     </div>
     <output id="debug-status"></output>
   </dialog>
-  <script src="scenery.js?v=20261215b"></script>
-  <script src="basket.js?v=20261215b"></script>
-  <script src="balance.js?v=20261215b"></script>
-  <script src="progress.js?v=2026121701"></script>
-  <script src="spawning.js?v=20261215b"></script>
-  <script src="weather.js?v=20261215b"></script>
-  <script src="weather-effects.js?v=20261215b"></script>
-  <script src="menu.js?v=20261215b"></script>
-  <script src="game.js?v=20261215b"></script>
-  <script src="interval-preview.js?v=20261215b"></script>
-  <script src="debug.js?v=20261215b"></script>
-  <script src="effect-preview.js?v=20261215b"></script>
+  <script src="scenery.js?v=20261222a"></script>
+  <script src="basket.js?v=20261222a"></script>
+  <script src="balance.js?v=20261222a"></script>
+  <script src="progress.js?v=20261222a"></script>
+  <script src="spawning.js?v=20261222a"></script>
+  <script src="weather.js?v=20261222a"></script>
+  <script src="weather-effects.js?v=20261222a"></script>
+  <script src="pirate-hats.js?v=20261222a"></script>
+  <script src="pirates.js?v=20261222a"></script>
+  <script src="menu.js?v=20261222a"></script>
+  <script src="game.js?v=20261222a"></script>
+  <script src="interval-preview.js?v=20261222a"></script>
+  <script src="debug.js?v=20261222a"></script>
+  <script src="effect-preview.js?v=20261222a"></script>
 </body>
 </html>

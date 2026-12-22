@@ -12,6 +12,41 @@ effects.setAttribute('aria-hidden','true');
 Object.assign(effects.style, {position:'absolute', inset:'0', width:'100%', height:'100%', pointerEvents:'none'});
 stage.insertBefore(effects,school);
 const brush = effects.getContext('2d');
+// One lazy canvas per occupied gap between ships, at the effect's original resolution.
+const depthCanvases=new Map();
+let effectFrame=0;
+function effectInk(depth,base) {
+  if (!ships.size) return base;
+  let z=0;
+  for (const ship of ships) {
+    if (ship.depth<depth) z=Math.max(z,+ship.art.style.zIndex+1);
+  }
+  if (!z && base===brush) return brush;
+  const fine=base===fineInk, key=z+(fine?'f':'p');
+  let entry=depthCanvases.get(key);
+  if (!entry) {
+    const canvas=document.createElement('canvas');
+    canvas.className='depth-effects';
+    canvas.style.zIndex=z;
+    if (fine) canvas.style.imageRendering='auto';
+    school.append(canvas);
+    entry={ink:canvas.getContext('2d')};
+    depthCanvases.set(key,entry);
+  }
+  const ink=entry.ink;
+  if (entry.frame!==effectFrame) {
+    entry.frame=effectFrame;
+    const canvas=ink.canvas, source=base.canvas;
+    if (canvas.width!==source.width || canvas.height!==source.height) {
+      canvas.width=source.width; canvas.height=source.height;
+    } else {
+      ink.resetTransform();
+      ink.clearRect(0,0,canvas.width,canvas.height);
+    }
+    if (fine) ink.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
+  }
+  return ink;
+}
 const fish = new Set();
 let zoneInk=null;
 const ripples = [];
@@ -22,7 +57,8 @@ const cloudPuffMotionFraction=cloudPuffLifetime/1650;
 const feathers = [];
 // The pond and each gallery window have their own clocks, surfaces and particles.
 const pondCatch={
-  pops,catchParticles,feathers,splashes,crackles,brush,fineInk,effects,materials,
+  pirateHats:[],
+  pops,catchParticles,feathers,splashes,crackles,brush,fineInk,effects,effectInk,materials,
   get activeTime(){return activeTime;}, get sprite(){return sprite;},
   get width(){return width;}, get height(){return height;},
   get pixel(){return Math.max(2,Math.round(width/pond.width));}
@@ -92,14 +128,12 @@ function hatMargin() {
 function fishPace() {
   return (previewTravelFactor ?? travelFactor)*hatSpeed();
 }
-function normalCatches() {
-  return sessionProgress.normal;
-}
-
 function tierPercent(kind,catches,threshold,base,gain,cap,override) {
   const chance=override ?? (catches<threshold ? 0 : Math.min(cap,base+(catches-threshold)*gain));
   let scale=1;
   if (kind==='cloud' || kind==='flying') scale=hatBonus(sessionProgress.player,kind) || 1;
+  scale*=1+hatBonus(sessionProgress.player,'spawn')/100;
+  if (kind==='pirate') scale*=sharkSpawnRate();
   return Math.min(100,chance*scale);
 }
 
@@ -169,6 +203,7 @@ pauseButton.addEventListener('click',()=>setPaused(!paused));
 function setPaused(value) {
   if (value===paused) return;
   paused=value;
+  updatePlaytime();
   const label = paused ? 'Resume game' : 'Pause game';
   pauseButton.classList.toggle('resume',paused);
   pauseButton.setAttribute('aria-label',label);
@@ -186,6 +221,45 @@ function setPaused(value) {
     pausedAnimations = [];
     previousTime = null;
   }
+}
+
+// performance.now() measures elapsed time without wall clock adjustments.
+// Use the page's time origin to compare intervals across tabs and reloads.
+let playingSince=null;
+const pendingTimeKey=progressKey+':playtime';
+function updatePlaytime(leaving=false) {
+  if (effectDemo || progressionPlaytest) return;
+  const now=Math.floor(performance.timeOrigin+performance.now());
+  const start=playingSince;
+  playingSince=paused || document.hidden || leaving ? null : now;
+  if (start===null || now<=start) return;
+  // A closing page may be gone before the save lock is granted. Leave only
+  // the final time interval for recovery, never an unlocked copy of the save.
+  if ((leaving || document.hidden) && storageAvailable && navigator.locks) {
+    try { localStorage.setItem(pendingTimeKey,JSON.stringify([start,now])); }
+    catch { /* Still try the normal save. */ }
+  }
+  savePlaytime(start,now);
+}
+
+function savePlaytime(start,end) {
+  changeProgress(({stats})=>addPlaytime(stats,start,end),()=>{
+    if (!storageAvailable) return;
+    try {
+      if (localStorage.getItem(pendingTimeKey)===JSON.stringify([start,end])) localStorage.removeItem(pendingTimeKey);
+    } catch { /* Replaying the same interval is safe. */ }
+  });
+}
+
+function startPlaytime() {
+  if (storageAvailable) {
+    try {
+      const pending=JSON.parse(localStorage.getItem(pendingTimeKey));
+      if (Array.isArray(pending) && pending.length===2 && pending.every(Number.isSafeInteger) &&
+          pending[0]>=0 && pending[1]>pending[0]) savePlaytime(...pending);
+    } catch { /* Skip unreadable intervals. */ }
+  }
+  updatePlaytime();
 }
 
 function resize() {
@@ -287,26 +361,19 @@ function drawConfetti() {
   brush.restore();
 }
 
-let pendingCatches=0;
-function recordEscape() {
-  const player=sessionProgress.player;
-  if (player.wearing!=='robin') return;
-  const step=hatQuests.robin.steps[hatTier(player,'robin')];
-  if (!pendingCatches && (!step?.streak || player.robinCatches===step.start)) return;
+function recordEscape(kind,amount=1) {
   // Use the same save queue as catches, including a catch earlier this frame.
-  changeProgress(({player})=>player.wearing==='robin' && resetRobinStreak(player),()=>{
+  changeProgress(counts=>addEscape(counts,kind,amount),()=>{
     if (debugPanel.open) showHatQuests();
   });
 }
 
 function recordCatch(kind,details) {
-  pendingCatches++;
   changeProgress(counts=>{
     // Old, unversioned pages can still have the positional catch API cached.
     if (!hatQuests.rod) return addCatch(counts,kind,details?.zone,details?.byHand,details?.inStorm);
     return addCatch(counts,kind,details);
   },()=>{
-    pendingCatches--;
     if (confettiMilestones.has(score)) celebrateMilestone();
     if (debugPanel.open) {
       showHatQuests();
@@ -318,7 +385,7 @@ function recordCatch(kind,details) {
 function catchFish(f,opening=null) {
   if (paused || !fish.delete(f)) return;
   f.button.remove();
-  recordCatch(f.kind,{zone:questCatchZone(f,height,sprite),byHand:!opening,
+  recordCatch(f.kind,{zone:questCatchZone(f,height,sprite),firstHalf:f.age<f.duration/2,byHand:!opening,
     inStorm:!!f.rainstorm,appearanceAge:activeTime-f.appearedAt});
   resolveStormFish(f,true);
   const x = opening ? Math.max(opening.current.x-opening.halfWidth,Math.min(opening.current.x+opening.halfWidth,f.x)) : f.x;
@@ -643,7 +710,7 @@ function launchFish(variant,age=0,plannedPath=null,launch=activeTime) {
   return addFish(f,launch);
 }
 
-// The water contact sets the depth for the entire flight.
+// The water contact sets the depth for the entire flight. Odd slots are for hulls at the same depth.
 function pondLayer(depth) {
   return 2*Math.round(depth*100000);
 }
@@ -725,26 +792,27 @@ function outlineDistance(f,x,y,margin) {
 }
 
 function catchTarget(x,y,pointerType) {
-  if (!fish.size) return null;
+  if (!fish.size && !ships.size) return null;
   const target = document.elementFromPoint(x,y);
   // Keep the main counter tappable while letting catches through to a
   // double rainbow or a fish in a top-edge quest zone.
   const overCount=target===count;
   if (!overCount && !school.contains(target)) return null;
-  if (target.closest('.bolt')) return null;
+  if (target.closest('.bolt, .pirate-ship [role=button]')) return null;
+  const blockingShip=target.closest('.pirate-ship');
   const direct = target.closest('.fish');
   const margin = (pointerType==='touch' ? settings.touchCatchMargin : settings.mouseCatchMargin)+hatMargin();
   const pondTop = stage.getBoundingClientRect().top;
   let nearest = null, distance = Infinity;
   for (const f of fish) {
-    if (!f.airborne) continue;
+    if (!f.airborne || (blockingShip && +f.button.style.zIndex < +blockingShip.style.zIndex)) continue;
     if (overCount && !f.outerPeak && (!(f.flying || f.cloud) || !questCatchZone(f,height,sprite))) continue;
     if (f.button===direct) return f;
     if ((!overCount && margin===0) || (!f.cloud && y>pondTop+f.depth*height)) continue;
     const d = outlineDistance(f,x,y,margin);
     if (d<distance || (nearest && d===distance && f.depth>=nearest.depth)) { nearest = f; distance = d; }
   }
-  return nearest;
+  return overCount ? nearest : crewMarginTarget(x,y,margin,blockingShip,nearest,distance);
 }
 
 let hoverPointer = null;
@@ -767,7 +835,8 @@ window.addEventListener('blur',clearCatchCursor);
 function handleCatchPress(event) {
   if (paused || event.button!==0) return;
   const target = catchTarget(event.clientX,event.clientY,event.pointerType);
-  if (target) catchFish(target);
+  if (target?.catch) target.catch();
+  else if (target) catchFish(target);
   if (event.pointerType==='touch') clearCatchCursor();
   else updateCatchCursor();
 }
@@ -800,6 +869,7 @@ function drawCatchHitboxes() {
     }
   }
   const mouse=settings.mouseCatchMargin+hatMargin(), touch=settings.touchCatchMargin+hatMargin();
+  drawCrewMargins(mouse,touch);
   const key=[mouse,touch,sprite].join('/');
   for (const f of fish) {
     if (f.hitboxKey===key) continue;
@@ -837,7 +907,7 @@ function drawRipples(dt) {
     r.age+=dt;
     const t=r.age/1100;
     if(t>=1) { ripples.splice(i,1); continue; }
-    const ink=brush;
+    const ink=effectInk(r.y,brush);
     const x=Math.round(r.x*effects.width), y=Math.round(r.y*effects.height);
     const rx=Math.round(3+t*10), ry=Math.round(1+t*2);
     ink.fillStyle='#f4f4d8';
@@ -846,7 +916,7 @@ function drawRipples(dt) {
     ink.fillRect(x-rx+3,y+ry,rx*2-6,1);
     ink.fillRect(x-rx,y-1,2,2);
     ink.fillRect(x+rx-2,y-1,2,2);
-    if(t<.45) {
+    if(!r.ship && t<.45) {
       const lift=Math.round(5*Math.sin(Math.PI*t/.45));
       ink.fillRect(x-rx,y-2-lift,1,2);
       ink.fillRect(x+rx+2,y-3-lift,1,2);
@@ -856,12 +926,12 @@ function drawRipples(dt) {
 }
 
 function drawPops(dt,scene=pondCatch) {
-  const {pops,brush,effects,width,height}=scene;
+  const {pops,brush,effects,width,height,effectInk}=scene;
   for(let i=pops.length-1;i>=0;i--) {
     const pop=pops[i];
     pop.age+=dt;
     if(pop.age>=180) { pops.splice(i,1); continue; }
-    const ink=brush;
+    const ink=effectInk(pop.depth,brush);
     ink.globalAlpha=1;
     const x=Math.round(pop.x*effects.width/width);
     const y=Math.round(pop.y*effects.height/height);
@@ -948,7 +1018,7 @@ function scatterSparkles(x,y,{rainbow,cloud},rim,depth,scene) {
 }
 
 function drawCatchParticles(dt,frontPixels,scene=pondCatch) {
-  const {catchParticles,activeTime,sprite,effects,width,height,brush,materials}=scene;
+  const {catchParticles,activeTime,sprite,effects,width,height,brush,effectInk,materials}=scene;
   for(let i=catchParticles.length-1;i>=0;i--) {
     const p = catchParticles[i];
     if (p.source) {
@@ -980,7 +1050,7 @@ function drawCatchParticles(dt,frontPixels,scene=pondCatch) {
     }
     const x = Math.round(px*effects.width/width);
     const y = Math.round(py*effects.height/height);
-    paintCatchParticle(brush,p,t,x,y,materials.cloud);
+    paintCatchParticle(effectInk(p.depth,brush),p,t,x,y,materials.cloud);
     if (frontPixels && p.front) paintCatchParticle(frontPixels,p,t,x,y,materials.cloud);
   }
   brush.globalAlpha=1;
@@ -1054,6 +1124,7 @@ function leaveGoldTrail(f,dt,tilt) {
   const angle=tilt*Math.PI/180, facing=f.travel>0 ? -1 : 1;
   const tail=sprite*.35, side=f.trailSide*sprite*(.19+Math.random()*.06);
   trailSparkles.push({
+    depth:f.depth,
     x:f.x+facing*(tail*Math.cos(angle)-side*Math.sin(angle)),
     y:f.y+tail*Math.sin(angle)+side*Math.cos(angle),
     age:0, lifetime:520+Math.random()*240, glint:Math.random()<.45
@@ -1066,7 +1137,7 @@ function drawGoldTrails(dt) {
     p.age+=dt;
     const t=p.age/p.lifetime;
     if(t>=1) { trailSparkles.splice(i,1); continue; }
-    const ink=brush;
+    const ink=effectInk(p.depth,brush);
     const x=Math.round(p.x*effects.width/width), y=Math.round(p.y*effects.height/height);
     ink.globalAlpha=1-t*t;
     ink.fillStyle='#e6bc67';
@@ -1092,7 +1163,7 @@ function leaveRainbowTrail(f,tilt) {
   if (f.y >= line) {
     if (f.lastTrailPoint && f.age >= f.duration/2) {
       const end = {x:(f.start+f.travel)*width,y:line,dx:-rimSpan,dy:0};
-      rainbowTrail.push({from:f.lastTrailPoint,to:end,born});
+      rainbowTrail.push({from:f.lastTrailPoint,to:end,born,depth:f.depth});
       f.lastTrailPoint = null;
     }
     return;
@@ -1100,7 +1171,7 @@ function leaveRainbowTrail(f,tilt) {
   const angle = tilt*Math.PI/180;
   const center = {x:f.x,y:f.y,dx:Math.sign(f.travel)*Math.sin(angle)*halfSpan,dy:Math.cos(angle)*halfSpan};
   const from = f.lastTrailPoint ?? {x:f.start*width,y:line,dx:rimSpan,dy:0};
-  rainbowTrail.push({from,to:center,born});
+  rainbowTrail.push({from,to:center,born,depth:f.depth});
   f.lastTrailPoint = center;
 }
 
@@ -1110,10 +1181,10 @@ function drawRainbowTrail() {
   // Ordinary trails can expire before an earlier double. Compact in place.
   let kept=0;
   for (const segment of rainbowTrail) {
-    const {from,to,born}=segment;
+    const {from,to,born,depth}=segment;
     if (activeTime-born>=lifetime) continue;
     rainbowTrail[kept++]=segment;
-    const ink=brush;
+    const ink=effectInk(depth,brush);
     ink.globalAlpha = Math.min(1,(1-(activeTime-born)/lifetime)/.8);
     for (let i=0;i<rainbowColors.length;i++) {
       const top = 2*i/rainbowColors.length-1;
@@ -1151,7 +1222,7 @@ const featherPoses=(()=>{
 })();
 
 function drawFeathers(front,scene=pondCatch) {
-  const {feathers,activeTime,sprite,fineInk}=scene;
+  const {feathers,activeTime,sprite,effectInk,fineInk}=scene;
   for (let i=feathers.length-1;i>=0;i--) {
     const p=feathers[i], t=(activeTime-p.born)/p.life;
     if (t>=1) { feathers.splice(i,1); continue; }
@@ -1165,7 +1236,7 @@ function drawFeathers(front,scene=pondCatch) {
     const pose=(Math.round((angle+.7*Math.sin(roll)+p.turn*t)*8/Math.PI)%16+16)%16;
     const face=Math.abs(Math.cos(roll)), tile=featherPoses[pose][face>.68?0:face>.30?1:2];
     const unit=Math.max(1,Math.min(1.5,Math.round(sprite*p.scale/35))), size=Math.round(tile.width*unit);
-    const c=fineInk;
+    const c=effectInk(p.depth,fineInk);
     c.save(); c.imageSmoothingEnabled=false;
     c.globalAlpha=Math.min(1,3.5*(1-t));
     c.drawImage(tile,Math.round(x-size/2),Math.round(y-size/2),size,size);
@@ -1196,6 +1267,7 @@ function frame(time) {
   const opening = basket.sampleOpening(elapsed);
   touchBasketLightning(opening);
   updateBasketScorch(opening);
+  if (settings.piratesEnabled && !effectDemo) advancePirates(elapsed,opening);
   for(const f of fish) {
     const previousX = f.x, previousY = f.y;
     const fishElapsed = f.firstFrameMs ?? elapsed;
@@ -1212,12 +1284,12 @@ function frame(time) {
       f.entryAge=f.age;
     }
     if(f.rainbow) leaveRainbowTrail(f,tilt);
-    if (opening && crossesBasket(opening,previousX ?? f.x,previousY ?? f.y,f.x,f.y,line)) {
+    if (opening && crossesBasket(opening,previousX ?? f.x,previousY ?? f.y,f.x,f.y,line,+f.button.style.zIndex)) {
       catchFish(f,opening);
       continue;
     }
     if(t>=1 || (f.flying && f.y < -sprite*.72)) {
-      recordEscape();
+      recordEscape(f.kind);
       resolveStormFish(f,false);
       if (f.flying) f.light.end=activeTime;
       if (!f.cloud && !f.flying) ripples.push({x:f.start+f.travel,y:f.depth,age:0});
@@ -1254,6 +1326,10 @@ function frame(time) {
   drawConfetti();
   drawCatchHitboxes();
   if (zoneInk) drawQuestZones();
+  for (const [key,entry] of depthCanvases) {
+    if (entry.frame!==effectFrame) { entry.ink.canvas.remove(); depthCanvases.delete(key); }
+  }
+  effectFrame++;
   if (hoverPointer) updateCatchCursor();
   if (typeof refreshLiveStats==='function') refreshLiveStats();
   requestAnimationFrame(frame);
@@ -1268,5 +1344,9 @@ const scoreObserver=new ResizeObserver(updateCounterLayout);
 scoreObserver.observe(stage);
 scoreObserver.observe(scoreSample);
 window.addEventListener('resize',resize);
-document.addEventListener('visibilitychange',()=>{ previousTime=null; });
+document.addEventListener('visibilitychange',()=>{ previousTime=null; updatePlaytime(); });
+window.addEventListener('pagehide',()=>updatePlaytime(true));
+window.addEventListener('pageshow',event=>{ if (event.persisted) startPlaytime(); });
+startPlaytime();
+setInterval(updatePlaytime,10000);
 requestAnimationFrame(frame);

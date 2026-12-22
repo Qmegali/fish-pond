@@ -28,7 +28,7 @@ function paintBasket(canvas) {
 
 // Sweep the fish's center against the painted upper rim.
 // Intersect the times spent inside each axis, including parallel and grazing hits.
-function crossesBasket(opening,oldX,oldY,x,y,waterline) {
+function crossesBasket(opening,oldX,oldY,x,y,waterline,layer) {
   const {previous,current,halfWidth,halfHeight} = opening;
   const startY = oldY-previous.y, endY = y-current.y;
   if (endY <= startY) return false;
@@ -41,9 +41,12 @@ function crossesBasket(opening,oldX,oldY,x,y,waterline) {
     return enter<=exit;
   }
   const extra=hatMargin();
-  return overlaps(oldX-previous.x,x-current.x,-halfWidth-extra,halfWidth+extra)
+  const crossed=overlaps(oldX-previous.x,x-current.x,-halfWidth-extra,halfWidth+extra)
     && overlaps(startY,endY,-halfHeight-extra,halfHeight+extra)
     && overlaps(oldY,y,-Infinity,waterline);
+  if (!crossed || layer===undefined) return crossed;
+  const t=(enter+exit)/2;
+  return !shipCoversPoint(oldX+t*(x-oldX),oldY+t*(y-oldY),layer);
 }
 
 function createBasket(stage) {

@@ -203,7 +203,8 @@ function weatherChances() {
   const thunder=s.thunderChanceBase+(s.thunderChance-s.thunderChanceBase)*rainFraction;
   const player=sessionProgress.player;
   const rod=player.wearing==='rod';
-  const storms=hatBonus(player,rod ? 'storm' : 'rain') || 1;
+  const storms=player.wearing==='fisher' ? 1+hatBonus(player,'spawn')/100 :
+    hatBonus(player,rod ? 'storm' : 'rain') || 1;
   const thunderBonus=rod ? hatBonus(player,'thunder') : 0;
   return {
     storm:flyingBeyondUnlock<0 ? 0 : Math.min(100,chance*storms),
@@ -212,7 +213,7 @@ function weatherChances() {
 }
 
 // Fish retain their own storm's tally until caught or gone. A storm can end
-// with rain still falling, or with a late jump still in play.
+// with rain still falling, or with a late jump or pirate ship still in play.
 function rainstormTally() {
   return {rain:0,falling:0,caught:0,others:0,othersWithHat:0,allWithHat:true};
 }
@@ -242,20 +243,21 @@ function resolveStormFish(f,caught) {
 }
 
 function settleRainstorm(tally) {
-  if (!tally.closed || tally.falling) return;
+  if (!tally.closed || tally.falling || tally.settled) return;
   const perfect=tally.rain>0 && tally.caught===tally.rain;
-  if (perfect && !tally.celebrated) {
+  const onlyOthers=!tally.caught && tally.others>0 && tally.othersWithHat===tally.others;
+  if (!onlyOthers && !perfect) return;
+  tally.settled=true;
+  if (perfect) {
     tally.celebrated=true;
     celebrateMilestone();
   }
-  if (tally.questDone) return;
-  const onlyOthers=!tally.caught && tally.others>0 && tally.othersWithHat===tally.others;
-  if (!onlyOthers && !(perfect && tally.allWithHat)) return;
-  tally.questDone=true;
-  changeProgress(({player})=>{
+  changeProgress(({player,stats})=>{
+    if (perfect) stats.perfectRainstorms++;
     const step=hatQuests.umbrella.steps[hatTier(player,'umbrella')];
-    if (player.wearing!=='umbrella' || step?.storm!==(onlyOthers ? 'nonRain' : 'rain')) return false;
-    player.umbrellaProgress++;
+    const qualifies=onlyOthers ? step?.storm==='nonRain' : tally.allWithHat && step?.storm==='rain';
+    if (player.wearing==='umbrella' && qualifies) player.umbrellaProgress++;
+    else if (!perfect) return false;
   },()=>{ if (debugPanel.open) showHatQuests(); });
 }
 
@@ -267,8 +269,8 @@ function startStorm(start,thunder,preview=false) {
     tally:thunder ? null : rainstormTally(),
     initialRain:rainTint, initialThunder:thunderTint,
     thunder, preview, lane:Math.random(), cloudSeed:Math.random()*4294967296,
-    nextRain:start+1000*settings.rainStartDelay,
-    nextStrike:thunder ? start+secondsBetween(settings.firstStrikeMin,settings.firstStrikeMax) : Infinity
+    nextRain:start+1000*settings.rainStartDelay/sharkSpawnRate(),
+    nextStrike:thunder ? start+secondsBetween(settings.firstStrikeMin,settings.firstStrikeMax)/sharkSpawnRate() : Infinity
   };
   paintStorm();
   nextStormCheck=null;
@@ -300,7 +302,11 @@ function dropRainFish(launch) {
 }
 
 function clearStrike() {
-  if (strike && strike.pieces.some(piece=>!piece.caught)) recordEscape();
+  // Replacing or canceling a live storm is not an escape.
+  if (strike && activeTime>=strike.end) {
+    const missed=strike.pieces.filter(piece=>!piece.caught).length;
+    if (missed) recordEscape('lightning',missed);
+  }
   if (strike && chargedForStrike===strike.number) setBasketCharge(null);
   stormFlash.style.opacity=0;
   strike?.button.remove();
@@ -511,9 +517,9 @@ function flashLightning(start) {
     const bounds=pointer && svg.getBoundingClientRect();
     const x=pointer ? event.clientX-bounds.left : piece.center[0]*width/svg.viewBox.baseVal.width;
     const y=pointer ? event.clientY-bounds.top : piece.center[1]*height/svg.viewBox.baseVal.height;
-    collect(piece,x,y);
+    collect(piece,x,y,true);
   }
-  function collect(piece,x,y) {
+  function collect(piece,x,y,byHand) {
     if (piece.caught) return;
     piece.caught=true;
     piece.body.remove();
@@ -528,7 +534,7 @@ function flashLightning(start) {
     strike.surges.push({path:surge,start:activeTime});
     scatterCrackles(x,y,strike.depth);
     drawStrike();
-    recordCatch('lightning',{appearanceAge:activeTime-appearedAt,bolt});
+    recordCatch('lightning',{appearanceAge:activeTime-appearedAt,bolt,byHand});
   }
   button.addEventListener('pointerdown',event=>{
     if (event.button!==0) return;
@@ -540,6 +546,7 @@ function flashLightning(start) {
   strike = {number:++strikeNumber,depth:water/height,collect,button,bodies,zones,pieces,
     surges:[],start,activeEnd,end:activeEnd+fade,fade,flash,flashTip,glow,svg};
   updateStrikeMargin();
+  if (settings.piratesEnabled) strikePirateShips(impactX,impactY/height);
   drawStrike();
 }
 
@@ -622,8 +629,9 @@ function touchBasketLightning(opening) {
       const x=piece.center[0]*sx,y=piece.center[1]*sy;
       // Sweep the held rim past each stationary fish, including between frames.
       const dx=rim.current.x-rim.previous.x, dy=rim.current.y-rim.previous.y;
-      if (segmentTouchesRim([x+dx,y+dy],[x,y],rim,sprite*.23+hatMargin())) {
-        strike.collect(piece,x,y);
+      if (segmentTouchesRim([x+dx,y+dy],[x,y],rim,sprite*.23+hatMargin()) &&
+          (!settings.piratesEnabled || !shipCoversPoint(x,y,+stormTargets.style.zIndex))) {
+        strike.collect(piece,x,y,false);
       }
     } else if (piece.segments.some(([a,b])=>segmentTouchesRim(
       [a[0]*sx,a[1]*sy],[b[0]*sx,b[1]*sy],rim,3))) {
@@ -739,7 +747,7 @@ function advanceWeather() {
     if (nextStrikeFits()) {
       flashLightning(Math.min(activeTime,storm.end-displayTime));
       const player=sessionProgress.player;
-      const frequency=player.wearing==='rod' ? hatBonus(player,'frequency') || 1 : 1;
+      const frequency=hatBonus(player,'frequency') || sharkSpawnRate();
       storm.nextStrike=activeTime+Math.max(displayTime,secondsBetween(settings.strikeSpacingMin,settings.strikeSpacingMax)/frequency);
     } else storm.nextStrike=Infinity;
   } else if (strike) drawStrike();

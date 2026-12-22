@@ -126,10 +126,10 @@ function paintSplashStream(c,d,t,unit,scene) {
 }
 
 function drawSplashes(front,scene=pondCatch) {
-  const {pixel:unit,splashes,activeTime,fineInk,width,height,materials}=scene;
+  const {pixel:unit,splashes,activeTime,effectInk,fineInk,width,height,materials}=scene;
   for (let i=splashes.length-1;i>=0;i--) {
     const d=splashes[i], seconds=(activeTime-d.born)/1000;
-    const c=fineInk;
+    const c=effectInk(d.depth,fineInk);
     const t=Math.min(seconds,d.flight);
     const x=Math.round((d.x+d.vx*t)*width/unit)*unit;
     if (seconds>=d.flight) {
@@ -204,11 +204,11 @@ function traceCurrent(c,points,from,to,pixel) {
 }
 
 function drawCrackles(scene=pondCatch) {
-  const {pixel,crackles,activeTime,sprite,fineInk}=scene;
+  const {pixel,crackles,activeTime,sprite,effectInk,fineInk}=scene;
   for (let i=crackles.length-1;i>=0;i--) {
     const burst=crackles[i], age=activeTime-burst.born;
     if (age>=415) { crackles.splice(i,1); continue; }
-    const c=fineInk;
+    const c=effectInk(burst.depth,fineInk);
     c.save();
     c.globalCompositeOperation='lighter';
     const secondBeat=Math.max(0,1-Math.abs(age-178)/92);
@@ -281,12 +281,13 @@ function drawCatchEffects(dt) {
   drawCatchParticles(dt,pixels);
   if (pixels) trayInk.drawImage(pixels.canvas,left/sx,top/sy,pixels.canvas.width/sx,pixels.canvas.height/sy);
   if (basketSmoke.length) drawBasketSmoke();
-  const hasFineEffects=!!(feathers.length || splashes.length || crackles.length);
+  const hasFineEffects=!!(feathers.length || splashes.length || crackles.length || pondCatch.pirateHats.length);
   if (hadFineEffects || hasFineEffects) fineInk.clearRect(0,0,width,height);
   if (hasFineEffects) {
     drawSplashes(tray && trayInk);
     drawCrackles();
     drawFeathers(tray && trayInk);
+    if (pondCatch.pirateHats.length) drawPirateHats(pondCatch);
   }
   hadFineEffects=hasFineEffects;
   if (tray) {

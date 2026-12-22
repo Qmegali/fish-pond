@@ -1,5 +1,14 @@
 # Fish Pond changes
 
+## December 22, 2026
+
+- Added Stats to the menu
+- Added a new hat
+- Adjusted Fisher’s hat
+- Adjusted gallery unlocks and menu notifications
+- Adjusted fish spawn behavior
+- Prevented accidental zooming during multi-finger catches
+
 ## December 15, 2026
 
 - Added a new hat

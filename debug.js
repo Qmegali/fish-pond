@@ -66,7 +66,8 @@ for (const {id,name} of hats) {
     group.append(legend);
     quest.steps.forEach((step,i)=>{
       const label=i===0 ? 'First effect' : quest.steps.length===2 ? 'Upgrade' : 'Upgrade '+i;
-      stage.add(new Option(label,i));
+      const action=(step.eat ? 'Eat ' : 'Catch ')+(step.kind ?? 'any')+' fish';
+      stage.add(new Option(id==='shark' ? action : label,i));
     });
     stage.add(new Option('Complete',quest.steps.length));
   } else stage.add(new Option('Owned',0));
@@ -342,13 +343,18 @@ for (const editor of bonusEditors) {
 }
 
 let statsUpdatedAt = -Infinity;
-const normalCountInput = document.querySelector('#debug-normal-count');
-const goldenCountInput = document.querySelector('#debug-golden-count');
-const rainbowCountInput = document.querySelector('#debug-rainbow-count');
-const cloudCountInput = document.querySelector('#debug-cloud-count');
-const flyingCountInput = document.querySelector('#debug-flying-count');
-const rainCountInput = document.querySelector('#debug-rain-count');
-const lightningCountInput = document.querySelector('#debug-lightning-count');
+const countInputs=fishKinds.map(kind=>[kind,document.querySelector('#debug-'+kind+'-count')]);
+const previewShip=document.querySelector('#preview-ship');
+if (settings.piratesEnabled) {
+  previewShip.addEventListener('click',()=>{
+    debugPanel.close();
+    if (paused) pauseButton.click();
+    launchPirateShip();
+  });
+} else {
+  document.querySelector('#debug-pirate-count').parentElement.remove();
+  previewShip.closest('details').remove();
+}
 const debugFields = Object.fromEntries(
   Array.from(debugPanel.querySelectorAll('input[name]'), input => [input.name,input])
 );
@@ -407,7 +413,7 @@ function showProgression() {
     `Current target ${currentRate.toFixed(2)}/min`,
     `Active ${Math.round(model.min)}–${Math.round(model.max)} ms · ${endgame}`,
     `Intended avg now ${Math.round(intended)} ms · actual avg ${actual} (last ${intervals})`,
-    factors, odds,
+    factors, odds, ...(settings.piratesEnabled ? [`Pirate ship: ${Number(pirateChance().toFixed(4))}% per second`] : []),
     `Storm: ${Number(weatherOdds.storm.toFixed(4))}% per clear second · Thunder: ${Number(weatherOdds.thunder.toFixed(4))}% of storms`
   ].join('\n');
   spawnWindow.textContent = lines;
@@ -481,6 +487,7 @@ function showSaleSettings() {
   const body=document.querySelector('#sale-minimums tbody');
   body.replaceChildren();
   for (const [kind,limits] of Object.entries(settings.saleMinimums)) {
+    if (!fishKinds.includes(kind)) continue;
     const row=body.insertRow();
     row.dataset.kind=kind;
     const header=document.createElement('th');
@@ -527,26 +534,27 @@ function showSettings() {
 }
 
 function showCountFields() {
-  normalCountInput.value = normalCatches();
-  goldenCountInput.value = goldenScore;
-  rainbowCountInput.value = rainbowScore;
-  cloudCountInput.value = cloudScore;
-  flyingCountInput.value = flyingScore;
-  rainCountInput.value = sessionProgress.rain;
-  lightningCountInput.value = sessionProgress.lightning;
+  for (const [kind,input] of countInputs) input.value=sessionProgress[kind];
 }
 
-for (const [kind,input] of Object.entries({
-  normal:normalCountInput, golden:goldenCountInput, rainbow:rainbowCountInput, cloud:cloudCountInput, flying:flyingCountInput,
-  rain:rainCountInput, lightning:lightningCountInput
-})) {
-  input.addEventListener('input', () => {
+for (const [kind,input] of countInputs) {
+  // Commit once per edit so intermediate digits never earn catches.
+  input.addEventListener('change', () => {
     const value = input.valueAsNumber;
-    if (!input.validity.valid || !Number.isSafeInteger(value)) return;
-    changeProgress(counts=>{ counts[kind]=value; },showProgression);
-    debugStatus.textContent = '';
+    if (!input.validity.valid || !Number.isSafeInteger(value)) {
+      input.value=sessionProgress[kind];
+      return;
+    }
+    changeProgress(counts=>setDebugCount(counts,kind,value),changed=>{
+      if (document.activeElement!==input) input.value=sessionProgress[kind];
+      showHatQuests();
+      showProgression();
+      debugStatus.textContent=changed ? '' : 'Count is too large to save.';
+    });
   });
-  input.addEventListener('blur', showCountFields);
+  input.addEventListener('blur',()=>{
+    if (!input.validity.valid) input.value=sessionProgress[kind];
+  });
 }
 
 function openDebug() {
@@ -587,7 +595,7 @@ for (const [key,input] of Object.entries(debugFields)) {
       return;
     }
     for (const [low,high] of [['lullHoldMin','lullHoldMax'],
-      ['stormChanceBase','stormChanceCap'],['thunderChanceBase','thunderChance'],
+      ['stormChanceBase','stormChanceCap'],['thunderChanceBase','thunderChance'],['pirateBase','pirateCap'],
       ['swellSpacingMin','swellSpacingMax'],['swellHoldMin','swellHoldMax'],['swellSmall','swellLarge'],['swellLarge','swellHuge'],
       ['swellHuge','swellExtreme'],
       ['stormDurationMin','stormDurationMax'],['rainFlightMin','rainFlightMax'],

@@ -2,15 +2,53 @@
 const progressKey = 'fish-pond:v1:' + new URL('.',location.href).pathname;
 // Increase for each published release (YYYYMMDD + two-digit revision).
 // This identifies a build for backups, never a requirement for loading.
-const pondRelease=2026121701;
+const pondRelease=2026122201;
 const previousReleaseKey='fish-pond:previous:'+progressKey;
-const emptyProgress = Object.freeze({normal:0,golden:0,rainbow:0,cloud:0,flying:0,rain:0,lightning:0});
+const piratesEnabled=typeof releaseBalance!=='undefined' && releaseBalance.piratesEnabled;
+const emptyProgress = Object.freeze({normal:0,golden:0,rainbow:0,cloud:0,flying:0,rain:0,lightning:0,
+  ...(piratesEnabled ? {pirate:0} : {})});
 // Rarity follows the inventory order, independent of the configured prices.
 const fishKinds=Object.keys(emptyProgress);
+// Hiding a previously enabled encounter must not subtract from lifetime totals.
+const lifetimeKinds=piratesEnabled ? fishKinds : [...fishKinds,'pirate'];
+const fishStatFields=['caught','missed','eaten','sold','byHand','byBasket'];
+const specialStats={
+  earlyCloud:'Cloud fish caught before they got anywhere',
+  lastMomentFlying:'Flying fish caught just before they escape',
+  handCaughtRain:'Rain fish caught by hand',
+  perfectRainstorms:'Perfect rainstorms',
+  mostInBolt:'Most lightning fish caught in one bolt',
+  perfectLightningBolts:'Perfect lightning bolts'
+};
+const statCounters=['playedMs','playedUntil','moneyEarned',...Object.keys(specialStats)];
+
+function lifetimeTotal(tally) {
+  return lifetimeKinds.reduce((sum,kind)=>sum+(tally[kind] ?? 0),0);
+}
+const lifetimeCatches=stats=>lifetimeTotal(stats.caught);
+const lifetimeEaten=stats=>lifetimeTotal(stats.eaten);
+const lifetimeSold=stats=>lifetimeTotal(stats.sold);
+const lifetimeByHand=stats=>lifetimeTotal(stats.byHand);
+const lifetimeByBasket=stats=>lifetimeTotal(stats.byBasket);
+
+// Only credit the uncounted part of a visible play interval. This also
+// prevents a restored page or overlapping tabs from crediting it twice.
+function addPlaytime(stats,start,end) {
+  if (end<=stats.playedUntil || start>=end) return false;
+  stats.playedMs+=end-Math.max(start,stats.playedUntil);
+  stats.playedUntil=end;
+}
+
 // Save cumulative catches so the first unlock carries over from older saves.
 // Upgrade goals count new catches after the first unlock.
 const hatQuests={
   fisher:{counter:'fisherCatches',reveal:10,steps:[{goal:100},{goal:5000}]},
+  shark:{counter:'sharkProgress',reveal:22,notifyObjectives:true,steps:[
+    ...['normal','flying','pirate','rainbow'].flatMap(kind=>[
+      {kind,goal:222},{kind,goal:kind==='rainbow' ? 1 : 222,eat:true}
+    ]),
+    {goal:4444,eat:true}
+  ]},
   robin:{counter:'robinCatches',reveal:1,steps:[
     {goal:10,kind:'golden'},
     {goal:50,streak:true,task:'Catch 50 fish in a row without missing any'}
@@ -53,8 +91,23 @@ function hatTier(player,id) {
   return tier;
 }
 
+function visibleQuestStep(player,id,caught) {
+  const step=hatQuests[id].steps[hatTier(player,id)];
+  if (!step) return;
+  const kind=step.perStrike ? 'lightning' : step.storm==='rain' ? 'rain' : step.kind;
+  if (!kind || caught[kind]>0) return step;
+}
+
+function newObjective(player,id,caught) {
+  if (!hatQuests[id]?.notifyObjectives) return false;
+  const tier=hatTier(player,id);
+  return tier>(player.seenObjectives[id] ?? 0) && !!visibleQuestStep(player,id,caught);
+}
+
 const hatBonuses={
-  spawn:{id:'fisher',label:'fish spawn rate',values:[0,10,20],format:n=>'+'+n+'%'},
+  // Keep the published Fisher preference key for existing saves.
+  spawn:{id:'fisher',label:'rare fish spawn rate',values:[0,5,10],format:n=>'+'+n+'%'},
+  sharkSpawn:{id:'shark',label:'fish spawn rate',tiers:[0,2,4,6,8,9],values:[0,5,10,15,20,30],format:n=>'+'+n+'%'},
   margin:{id:'robin',label:'fish hitbox size',values:[0,2,4],format:n=>'+'+n+' px'},
   speed:{id:'robin',label:'fish speed',values:[0,5,10],format:n=>'-'+n+'%'},
   cloud:{id:'propeller',label:'cloud fish spawn rate',values:[0,1.25,1.5,2],format:n=>(n || 1)+'x'},
@@ -83,6 +136,10 @@ function hatBonus(player,key) {
   return values[player.hatLevels?.[key] ?? unlockedHatLevel(player,key)];
 }
 
+function sharkSpawnRate() {
+  return 1+hatBonus(sessionProgress.player,'sharkSpawn')/100;
+}
+
 function selectHatLevel(player,key,level) {
   const bonus=hatBonuses[key];
   if (!bonus || player.wearing!==bonus.id) return false;
@@ -94,6 +151,7 @@ function selectHatLevel(player,key,level) {
 const hats=[
   {id:'fisher',name:"Fisher’s hat",price:10},
   {id:'robin',name:'Robin Hood hat',price:2000},
+  {id:'shark',name:'Shark hat',price:1,meals:100},
   {id:'propeller',name:'Propeller hat',price:10000,unlock:'cloud'},
   {id:'halo',name:'Halo',price:15000,unlock:'flying'},
   {id:'umbrella',name:'Umbrella hat',price:20000,unlock:'rain'},
@@ -105,22 +163,28 @@ const effectDemo=window.parent!==window && new URLSearchParams(location.search).
 const progressionPlaytest=!effectDemo && ['progression','ticks'].includes(new URLSearchParams(location.search).get('playtest'));
 let storageAvailable = !effectDemo && !progressionPlaytest;
 
-function validProgress(counts) {
+function validProgress(counts,kinds=fishKinds) {
   if (!counts || typeof counts !== 'object') return false;
-  const values = fishKinds.map(key=>counts[key]);
+  const values = kinds.map(key=>counts[key]);
   return values.every(n=>Number.isSafeInteger(n) && n>=0)
     && Number.isSafeInteger(values.reduce((a,b)=>a+b,0));
 }
 
 // Keep the original count fields for old saves and live pond progression.
 // Use saved peaks to recover unlocks from before the permanent flags existed.
+function highestKnown(counts,kind) {
+  const best=counts.player?.peak?.[kind];
+  return Number.isSafeInteger(best) ? Math.max(counts[kind],best) : counts[kind];
+}
+
 function withPlayer(counts) {
   const saved=counts.player;
-  const peak={};
-  for (const kind of fishKinds) {
-    const best=saved?.peak?.[kind];
-    peak[kind]=Number.isSafeInteger(best) ? Math.max(counts[kind],best) : counts[kind];
-  }
+  const peak=Object.fromEntries(fishKinds.map(kind=>[kind,highestKnown(counts,kind)]));
+  const stats=counts.stats??={caught:{...peak},missed:{...emptyProgress}};
+  for (const key of statCounters) stats[key]??=0;
+  // Only hand-caught rain fish had a recorded method in earlier saves.
+  stats.byHand??={...emptyProgress,rain:stats.handCaughtRain};
+  for (const field of fishStatFields) stats[field]??={...emptyProgress};
   const owned=hats.map(hat=>hat.id).filter(id=>Array.isArray(saved?.owned) && saved.owned.includes(id));
   counts.player={
     peak,owned,wearing:owned.includes(saved?.wearing) ? saved.wearing : null,hatLevels:{},
@@ -129,11 +193,12 @@ function withPlayer(counts) {
     questVersion:Number.isSafeInteger(saved?.questVersion) && saved.questVersion>2 ? saved.questVersion : 2,
     money:Number.isSafeInteger(saved?.money) && saved.money>=0 ? saved.money : 0,
     sellSeen:saved?.sellSeen===true,shopSeen:saved?.shopSeen===true,gallerySeen:saved?.gallerySeen===true,
-    seenHats:[],seenEffects:{},
+    statsSeen:saved?.statsSeen===true,eatSeen:saved?.eatSeen===true,
+    seenHats:[],seenEffects:{},seenObjectives:{},
     umbrellaStarted:owned.includes('umbrella') && saved?.umbrellaStarted===true
   };
   for (const hat of hats) {
-    if (hatUnlocked(counts.player,hat) && (owned.includes(hat.id) ||
+    if (hatUnlocked(counts.player,hat,stats) && (owned.includes(hat.id) ||
         (Array.isArray(saved?.seenHats) ? saved.seenHats.includes(hat.id) : saved?.shopSeen))) {
       counts.player.seenHats.push(hat.id);
     }
@@ -142,6 +207,10 @@ function withPlayer(counts) {
     const n=saved?.[counter];
     counts.player[counter]=owned.includes(id) && Number.isSafeInteger(n)
       ? Math.max(0,Math.min(total,n)) : 0;
+    const seen=saved?.seenObjectives?.[id];
+    if (hatQuests[id].notifyObjectives && owned.includes(id) && Number.isSafeInteger(seen) && seen>0) {
+      counts.player.seenObjectives[id]=Math.min(seen,hatTier(counts.player,id));
+    }
   }
   if ((saved?.questVersion ?? 0)<2) {
     // Preserve unlocked tiers and cloud progress when the rainbow goal grows.
@@ -190,39 +259,79 @@ function sellFish(counts,quote) {
   // Don't sell a different inventory if another tab changed it during confirmation.
   const {total,keep,sell}=saleBreakdown(counts);
   if (fishKinds.some(kind=>keep[kind]!==quote.keep[kind] || sell[kind]!==quote.sell[kind])) return false;
-  if (!total || total!==quote.total || !Number.isSafeInteger(counts.player.money+total)) return false;
+  if (total<=0 || total!==quote.total || !Number.isSafeInteger(counts.player.money+total)) return false;
+  const {stats}=counts;
+  if (!Number.isSafeInteger(stats.moneyEarned+total)) return false;
+  if (!Number.isSafeInteger(fishKinds.reduce((sum,kind)=>sum+sell[kind],lifetimeSold(stats)))) return false;
   counts.player.money+=total;
+  stats.moneyEarned+=total;
+  for (const kind of fishKinds) stats.sold[kind]+=sell[kind];
   Object.assign(counts,keep);
 }
 
 function addCatch(counts,kind,details,hand=true,storm=false) {
+  if (!fishKinds.includes(kind)) return false;
   // A cached December 14 game.js passes the zone (often null) and two flags.
   if (!details || typeof details!=='object') details={zone:details,byHand:hand,inStorm:storm};
-  const {zone,byHand=true,inStorm=false,appearanceAge,bolt}=details;
-  counts[kind]++;
-  const player=counts.player;
+  const {zone,byHand=true,inStorm=false,appearanceAge,bolt,firstHalf,amount=1}=details;
+  const {stats,player}=counts;
+  if (!Number.isSafeInteger(amount) || amount<1 || !Number.isSafeInteger(lifetimeCatches(stats)+amount)) return false;
+  counts[kind]+=amount;
+  stats.caught[kind]+=amount;
+  stats[byHand ? 'byHand' : 'byBasket'][kind]+=amount;
+  if (kind==='cloud' && zone==='cloudPeak' && firstHalf) stats.earlyCloud+=amount;
+  if (kind==='flying' && zone==='escape') stats.lastMomentFlying+=amount;
+  if (kind==='rain' && byHand) stats.handCaughtRain+=amount;
+  if (kind==='lightning' && bolt) {
+    bolt.caught++;
+    stats.mostInBolt=Math.max(stats.mostInBolt,bolt.caught);
+    if (bolt.caught===bolt.total) stats.perfectLightningBolts++;
+  }
   const quest=hatQuests[player.wearing];
   if (!quest) return;
-  const step=quest.steps[hatTier(player,player.wearing)];
-  if (!step || step.basketStrike) return;
-  if (step.withinMs && !(appearanceAge>=0 && appearanceAge<=step.withinMs)) return;
-  if (step.perStrike) {
-    if (kind!=='lightning' || !bolt) return;
-    // The tally belongs to this bolt only, even if saves are waiting on a lock.
-    const target=step.perStrike==='all' ? bolt.total : step.perStrike;
-    if (++bolt.caught!==target) return;
+  // A debug increase may span multiple objectives. Check eligibility again
+  // at each boundary without iterating over every fish in the batch.
+  let left=amount;
+  for (let tier=hatTier(player,player.wearing);left>0;tier++) {
+    const step=quest.steps[tier];
+    if (!step || step.basketStrike || step.eat) return;
+    if (step.withinMs && !(appearanceAge>=0 && appearanceAge<=step.withinMs)) return;
+    if (step.perStrike) {
+      if (kind!=='lightning' || !bolt) return;
+      // Equipping the rod mid-strike must not credit earlier catches to its quest.
+      const target=step.perStrike==='all' ? bolt.total : step.perStrike;
+      bolt.rodCaught=(bolt.rodCaught ?? 0)+1;
+      if (bolt.rodCaught!==target) return;
+    }
+    if (step.storm) {
+      if (step.storm==='nonRain' && inStorm && kind!=='rain') player.umbrellaStarted=true;
+      return;
+    }
+    if ((step.byHand && !byHand) || (step.kind && step.kind!==kind) ||
+        (step.zone && step.zone!==zone)) return;
+    const credit=Math.min(left,step.start+step.goal-player[quest.counter]);
+    player[quest.counter]+=credit;
+    left-=credit;
   }
-  if (step.storm) {
-    if (step.storm==='nonRain' && inStorm && kind!=='rain') player.umbrellaStarted=true;
-    return;
-  }
-  if (step.byHand && !byHand) return;
-  if ((!step.kind || step.kind===kind) && (!step.zone || step.zone===zone)) player[quest.counter]++;
+}
+
+function setDebugCount(counts,kind,value) {
+  if (!fishKinds.includes(kind) || !Number.isSafeInteger(value) || value<0) return false;
+  const increase=value-counts[kind];
+  if (increase>0) return addCatch(counts,kind,{amount:increase});
+  counts[kind]=value;
 }
 
 function eatFish(counts,kind) {
-  if (!counts[kind] || counts.player.peak.flying<5) return false;
+  if (!fishKinds.includes(kind) || !counts[kind] || !eatingUnlocked(counts.player)) return false;
+  if (!Number.isSafeInteger(lifetimeEaten(counts.stats)+1)) return false;
   counts[kind]--;
+  counts.stats.eaten[kind]++;
+  const {player}=counts;
+  if (player.wearing==='shark') {
+    const step=hatQuests.shark.steps[hatTier(player,'shark')];
+    if (step?.eat && (!step.kind || step.kind===kind)) player.sharkProgress++;
+  }
 }
 
 function resetRobinStreak(player) {
@@ -232,12 +341,24 @@ function resetRobinStreak(player) {
   return true;
 }
 
+function addEscape(counts,kind,amount=1) {
+  if (!fishKinds.includes(kind)) return false;
+  if (!Number.isSafeInteger(lifetimeTotal(counts.stats.missed)+amount)) return false;
+  counts.stats.missed[kind]+=amount;
+  if (counts.player.wearing==='robin') resetRobinStreak(counts.player);
+}
+
 function menuUnlocked(player) {
   return player.peak.rainbow>=5;
 }
 
-function hatUnlocked(player,hat) {
-  return menuUnlocked(player) && (!hat.unlock || player.peak[hat.unlock]>=5);
+function eatingUnlocked(player) {
+  return player.peak.rain>=5;
+}
+
+function hatUnlocked(player,hat,stats=sessionProgress.stats) {
+  return menuUnlocked(player) && (!hat.unlock || player.peak[hat.unlock]>=5)
+    && (!hat.meals || lifetimeEaten(stats)>=hat.meals);
 }
 
 // Debug ownership changes leave money and menu unlocks alone.
@@ -263,6 +384,7 @@ function resetHatPurchases(counts) {
   counts.player.wearing=null;
   counts.player.hatLevels={};
   counts.player.seenEffects={};
+  counts.player.seenObjectives={};
   counts.player.umbrellaStarted=false;
   for (const {counter} of Object.values(hatQuests)) counts.player[counter]=0;
 }
@@ -273,10 +395,10 @@ function resetMenuUnlocks(counts) {
   for (const kind of ['rainbow','cloud','flying','rain','lightning']) {
     player.peak[kind]=Math.max(counts[kind],Math.min(1,player.peak[kind]));
   }
-  player.sellSeen=player.shopSeen=player.gallerySeen=false;
+  player.sellSeen=player.shopSeen=player.gallerySeen=player.statsSeen=player.eatSeen=false;
   player.seenHats=[];
   const worn=hats.find(hat=>hat.id===player.wearing);
-  if (worn && !hatUnlocked(player,worn)) removeHat(player,worn);
+  if (worn && !hatUnlocked(player,worn,counts.stats)) removeHat(player,worn);
 }
 
 function removeHat(player,hat) {
@@ -285,8 +407,8 @@ function removeHat(player,hat) {
   player.wearing=null;
 }
 
-function selectHat(player,hat,wear) {
-  if (!hatUnlocked(player,hat)) return false;
+function selectHat(player,hat,wear,stats) {
+  if (!hatUnlocked(player,hat,stats)) return false;
   if (wear) {
     if (!player.owned.includes(hat.id)) return false;
     if (player.wearing==='robin' && hat.id!=='robin') resetRobinStreak(player);
@@ -318,12 +440,47 @@ function validHatData(entry) {
     (entry.seenEffects===undefined || isSaveMap(entry.seenEffects)));
 }
 
+// Preserve completed objectives and credit within the current objective.
+// Extra catches from a longer preview goal cannot count as meals.
+function migrateSharkProgress(progress) {
+  const oldGoals=[500,500,200,200,100,100,100,1];
+  let updated=0;
+  for (const [i,goal] of oldGoals.entries()) {
+    const target=hatQuests.shark.steps[i].goal;
+    updated+=progress>=goal ? target : Math.min(progress,target);
+    if (progress<goal) break;
+    progress-=goal;
+  }
+  return updated;
+}
+
 function prepareRecord(record) {
   if (!isSaveMap(record) || !originalCounters.every(kind=>kind in record)) return false;
   if (!validHatData(record.player)) return false;
   if (record.hats!==undefined && !isSaveMap(record.hats)) return false;
   for (const kind of fishKinds) {
     if (!(kind in record)) record[kind]=emptyProgress[kind];
+  }
+  const kinds='pirate' in record ? lifetimeKinds : fishKinds;
+  if (!validProgress(record,kinds)) return false;
+  // Older ponds only recorded the most held at once. Seed once before
+  // the first inventory change, including crew from the ship preview.
+  if (record.stats===undefined) {
+    record.stats={caught:Object.fromEntries(kinds.map(kind=>[kind,highestKnown(record,kind)])),missed:{}};
+  }
+  const {stats}=record;
+  if (!isSaveMap(stats)) return false;
+  for (const field of fishStatFields) {
+    if (field!=='caught' && field!=='missed' && stats[field]===undefined) continue;
+    if (!isSaveMap(stats[field])) return false;
+    if (field==='caught' && stats.caught.pirate===undefined && 'pirate' in record) {
+      stats.caught.pirate=highestKnown(record,'pirate');
+    }
+    stats[field]={...emptyProgress,...stats[field]};
+    if (!validProgress(stats[field],'pirate' in stats[field] ? lifetimeKinds : fishKinds)) return false;
+  }
+  for (const key of statCounters) {
+    if (key in stats && (!Number.isSafeInteger(stats[key]) || stats[key]<0)) return false;
   }
   // Import the local pre-release preview once. It was never a published format.
   if (record.rodHat && !record.hats?.rod) {
@@ -332,16 +489,25 @@ function prepareRecord(record) {
     delete record.hats.rod.wearing;
     delete record.rodHat;
   }
-  return validProgress(record) && hats.every(({id})=>validHatData(record.hats?.[id]));
+  if (!hats.every(({id})=>validHatData(record.hats?.[id]))) return false;
+  const shark=record.hats?.shark;
+  if (shark && shark.questVersion===undefined && Number.isSafeInteger(shark.progress)) {
+    shark.progress=migrateSharkProgress(shark.progress);
+    shark.questVersion=2;
+  }
+  return true;
 }
 
 function loadRecord(record) {
-  const counts={};
+  const counts={stats:record.stats};
   for (const kind of fishKinds) counts[kind]=record[kind];
   const saved=record.player;
   const player=counts.player={...saved};
   player.sellSeen=record.sellSeen ?? saved?.sellSeen;
   player.gallerySeen=record.gallerySeen ?? saved?.gallerySeen;
+  player.statsSeen=record.statsSeen;
+  player.eatSeen=record.eatSeen;
+  player.seenObjectives={};
   player.wearing=saved?.wearing ?? record.wearing;
   for (const field of ['owned','seenHats']) {
     if (Array.isArray(saved?.[field])) player[field]=[...saved[field]];
@@ -351,6 +517,7 @@ function loadRecord(record) {
     if (legacyHats.has(id) || !entry) continue;
     if (entry.owned) (player.owned??=[]).push(id);
     if (entry.seen) (player.seenHats??=[]).push(id);
+    if (hatQuests[id]?.notifyObjectives) player.seenObjectives[id]=entry.seenObjective;
     if (hatQuests[id]) player[hatQuests[id].counter]=entry.progress;
   }
   for (const field of ['hatLevels','seenEffects']) {
@@ -368,6 +535,7 @@ function loadRecord(record) {
 // pond must leave unfamiliar items, fields and effect choices alone.
 function saveRecord(record,counts) {
   const {player}=counts;
+  record.stats=counts.stats;
   for (const kind of fishKinds) record[kind]=counts[kind];
   const saved=record.player??={};
   const currentQuests=saved.questVersion>=2;
@@ -377,6 +545,8 @@ function saveRecord(record,counts) {
   saved.peak={...saved.peak,...player.peak};
   record.sellSeen=player.sellSeen;
   record.gallerySeen=player.gallerySeen;
+  record.statsSeen=player.statsSeen;
+  record.eatSeen=player.eatSeen;
   delete saved.sellSeen;
   delete saved.gallerySeen;
   for (const field of ['owned','seenHats']) {
@@ -401,7 +571,9 @@ function saveRecord(record,counts) {
       entry.seen=player.seenHats.includes(id);
     }
     if (!quest) continue;
+    if (quest.notifyObjectives) entry.seenObjective=player.seenObjectives[id] ?? 0;
     const key=legacy ? quest.counter : 'progress';
+    if (id==='shark') entry.questVersion??=2;
     if (!legacy) delete saved[quest.counter];
     // A later release may have added more tiers to a completed quest.
     if (currentQuests && player[quest.counter]===quest.total && entry[key]>quest.total) continue;
@@ -433,7 +605,12 @@ function readSave() {
     // Keep playing in memory without overwriting an unreadable save.
     storageAvailable=false;
   }
-  return {counts:withPlayer({...sessionProgress})};
+  const counts={...sessionProgress};
+  if (counts.stats) {
+    counts.stats={...counts.stats};
+    for (const field of fishStatFields) counts.stats[field]={...counts.stats[field]};
+  }
+  return {counts:withPlayer(counts)};
 }
 
 function readProgress() {
@@ -449,6 +626,20 @@ function applyProgress(counts) {
   score = fishKinds.reduce((sum,kind)=>sum+counts[kind],0);
   refreshSwellTiming();
   renderCounters();
+}
+
+// localStorage updates can reach a second tab a task later than the lock.
+// Yield without relying on timers, which are throttled in background tabs.
+function yieldForStorage() {
+  return new Promise(resolve=>{
+    const {port1,port2}=new MessageChannel();
+    port1.onmessage=()=>{
+      port1.close();
+      port2.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
 }
 
 function writeProgress(record,raw) {
@@ -499,7 +690,11 @@ function changeProgress(edit, afterChange) {
     afterChange?.(true);
   }
   // Serialize read-modify-write across tabs, including catches, edits and resets.
-  if (storageAvailable && navigator.locks) navigator.locks.request(progressKey,save);
+  if (storageAvailable && navigator.locks) navigator.locks.request(progressKey,async()=>{
+    await yieldForStorage();
+    save();
+    await yieldForStorage();
+  });
   else save();
 }
 

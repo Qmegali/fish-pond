@@ -7,6 +7,7 @@ const updateMenu=(()=>{
   const sellButton=document.querySelector('#sell-fish');
   const shopButton=document.querySelector('#buy-hats');
   const galleryButton=document.querySelector('#open-gallery');
+  const statsButton=document.querySelector('#open-stats');
   const startSale=document.querySelector('#start-sale');
   const confirmSale=document.querySelector('#confirm-sale');
   const finalSale=document.querySelector('#final-sale');
@@ -14,9 +15,10 @@ const updateMenu=(()=>{
     home:document.querySelector('#menu-options'),
     sell:document.querySelector('#sale-list'),
     shop:document.querySelector('#hat-list'),
-    gallery:document.querySelector('#fish-list')
+    gallery:document.querySelector('#fish-list'),
+    stats:document.querySelector('#stats-list')
   };
-  const headings={home:'Menu',shop:'Buy hats',gallery:'Fish gallery'};
+  const headings={home:'Menu',shop:'Hats',gallery:'Fish gallery',stats:'Stats'};
   const dollars=n=>'$'+n.toLocaleString('en-US');
   let wasPaused=null, quote=null, receipt=null;
 
@@ -58,7 +60,8 @@ const updateMenu=(()=>{
 
   function hatNotice(player,id) {
     if (!player.owned.includes(id)) return !player.seenHats.includes(id);
-    return Object.keys(hatBonuses).some(key=>hatBonuses[key].id===id && newEffect(player,key));
+    return newObjective(player,id,sessionProgress.stats.caught) ||
+      Object.keys(hatBonuses).some(key=>hatBonuses[key].id===id && newEffect(player,key));
   }
 
   function update() {
@@ -66,18 +69,22 @@ const updateMenu=(()=>{
     updateCornerButton(menuButton,menuUnlocked(player),'right');
     if (menuButton.hidden && !pondMenu.open) return;
     galleryButton.hidden=player.peak.flying<5;
-    const newGallery=!galleryButton.hidden && !player.gallerySeen;
+    statsButton.hidden=player.peak.cloud<5;
+    const newStats=!statsButton.hidden && !player.statsSeen;
+    const newGallery=!galleryButton.hidden && (!player.gallerySeen || (eatingUnlocked(player) && !player.eatSeen));
     const newShop=!player.shopSeen || hats.some(hat=>hatUnlocked(player,hat) && hatNotice(player,hat.id));
     notice(sellButton,!player.sellSeen);
     notice(shopButton,newShop);
     notice(galleryButton,newGallery);
-    notice(menuButton,!player.sellSeen || newShop || newGallery);
+    notice(statsButton,newStats);
+    notice(menuButton,!player.sellSeen || newShop || newGallery || newStats);
     if (pondMenu.open) {
       if (menuButton.hidden) {
         finalSale.close();
         confirmSale.close();
         pondMenu.close();
-      } else if (pondMenu.dataset.view==='gallery' && galleryButton.hidden) show('home');
+      } else if ((pondMenu.dataset.view==='gallery' && galleryButton.hidden) ||
+                 (pondMenu.dataset.view==='stats' && statsButton.hidden)) show('home');
       else {
         render();
         if (pondMenu.dataset.view==='shop') rememberVisibleHats();
@@ -91,6 +98,7 @@ const updateMenu=(()=>{
       case 'sell': renderSale(); break;
       case 'shop': renderHats(); break;
       case 'gallery': renderGallery(); break;
+      case 'stats': renderStats(); break;
     }
   }
 
@@ -103,11 +111,11 @@ const updateMenu=(()=>{
     pondMenu.querySelector('footer').hidden=view==='home';
     startSale.hidden=view!=='sell';
     for (const [key,node] of Object.entries(views)) node.hidden=key!==view;
-    if (view!=='gallery') clearGallery();
+    if (view!=='gallery') leaveGallery();
     render();
     views[view].scrollTop=0;
     if (view==='shop') rememberVisibleHats();
-    else if (viewedHats.size) acknowledgeViewedHats();
+    else acknowledgeViewedHats();
     if (pondMenu.open) document.querySelector('#menu-close').focus();
   }
 
@@ -138,17 +146,42 @@ const updateMenu=(()=>{
   pondMenu.addEventListener('close',()=>{
     if (pondMenu.open || wasPaused===null) return;
     acknowledgeViewedHats();
-    clearGallery();
+    leaveGallery();
     setPaused(wasPaused && !pauseButton.disabled);
     wasPaused=null;
   });
   document.querySelector('#menu-back').addEventListener('click',()=>show('home'));
-  for (const [view,button] of Object.entries({sell:sellButton,shop:shopButton,gallery:galleryButton})) {
+  for (const [view,button] of Object.entries({sell:sellButton,shop:shopButton,gallery:galleryButton,stats:statsButton})) {
     button.addEventListener('click',()=>{
+      if (button.hidden) return;
       show(view);
       const flag=view+'Seen';
       if (!sessionProgress.player[flag]) changeProgress(({player})=>{ player[flag]=true; });
     });
+  }
+
+  function renderStats() {
+    const {stats}=sessionProgress;
+    const list=views.stats;
+    list.replaceChildren();
+    function line(label,value,css) {
+      const row=element('div',null,css);
+      row.append(element('span',label),element('span',value.toLocaleString('en-US')));
+      list.append(row);
+    }
+    const total=lifetimeCatches(stats);
+    if (total) line('Total fish caught',total,'stat-total');
+    for (const kind of fishKinds) {
+      if (!stats.caught[kind]) continue;
+      line(kind[0].toUpperCase()+kind.slice(1)+' fish',stats.caught[kind],'stat-kind');
+    }
+    const seconds=Math.floor(stats.playedMs/1000);
+    const time=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60];
+    line('Time played',time.map(n=>String(n).padStart(2,'0')).join(':'),'stat-time');
+    if (stats.missed.rainbow) line('Rainbow fish missed',stats.missed.rainbow);
+    for (const [key,label] of Object.entries(specialStats)) {
+      if (stats[key]>0) line(label,stats[key]);
+    }
   }
 
   function saleLabel(kept) {
@@ -223,17 +256,26 @@ const updateMenu=(()=>{
     });
   });
 
+  function watchInteraction(node,acknowledge) {
+    // Opening a menu can move a control under a stationary pointer and fire
+    // pointerenter. Wait for actual movement or a tap on the control.
+    node.addEventListener('pointermove',acknowledge);
+    node.addEventListener('pointerdown',acknowledge);
+  }
+
   function watchNotice(node,edit) {
     function acknowledge() {
       if (!node.classList.contains('new-option')) return;
       notice(node,false);
       changeProgress(({player})=>edit(player));
     }
-    node.addEventListener('pointerenter',acknowledge);
+    watchInteraction(node,acknowledge);
+    node.addEventListener('change',acknowledge);
   }
 
   function showHatEffect(details,player,hat) {
     const quest=hatQuests[hat.id];
+    if (!quest) return;
     const tier=hatTier(player,hat.id);
     const count=player[quest.counter];
     if (!tier && settings.secretHatEffects && count<quest.reveal && !(hat.id==='umbrella' && player.umbrellaStarted)) return;
@@ -268,29 +310,48 @@ const updateMenu=(()=>{
         panel.append(line);
       }
     }
-    const step=quest.steps[tier];
+    const step=visibleQuestStep(player,hat.id,sessionProgress.stats.caught);
     if (step) {
-      const progress=(count-step.start)+'/'+step.goal;
-      let task=step.task ?? 'Catch '+step.goal+(step.kind ? ' '+step.kind : '')+' fish';
+      const goal=step.goal.toLocaleString('en-US');
+      const progress=(count-step.start).toLocaleString('en-US')+'/'+goal;
+      if (step.eat && step.kind) {
+        const caught=quest.steps[tier-1];
+        panel.append(element('s','Catch '+caught.goal+' '+caught.kind+' fish','quest-progress'));
+      }
+      let task=step.task ?? (step.eat ? 'Eat ' : 'Catch ')+goal+(step.kind ? ' '+step.kind : '')+' fish';
+      if (step.eat && !step.kind) task+=' of any type';
       if (step.zone==='peak') task+=' at their highest point';
       if (step.zone==='cloudPeak') task='Catch cloud fish at their highest points';
       if (step.zone==='escape') task+=' just before they escape';
-      panel.append(element('span',task+' ('+progress+')','quest-progress'));
+      const objective=element('span',task+' ('+progress+')','quest-progress');
+      if (quest.notifyObjectives && tier>0) {
+        objective.dataset.objective=hat.id;
+        watchNotice(objective,p=>{ p.seenObjectives[hat.id]=tier; });
+      }
+      panel.append(objective);
     }
-    details.append(panel);
+    if (panel.childElementCount) details.append(panel);
   }
 
-  // Remember only purchase notices whose hat actually scrolled into view.
-  // Effect notices are separate and stay until their picker is hovered.
+  // Remember only purchases and objectives that scrolled into view.
+  // Effect notices stay until the player interacts with their picker.
   const viewedHats=new Set();
+  const viewedObjectives=new Map();
+  function inView(node,bounds) {
+    const box=node.getBoundingClientRect();
+    return box.bottom>bounds.top && box.top<bounds.bottom;
+  }
   function rememberVisibleHats() {
     if (!pondMenu.open || pondMenu.dataset.view!=='shop' || document.hidden) return;
     const bounds=views.shop.getBoundingClientRect();
     for (const node of views.shop.querySelectorAll('[data-hat].new-option')) {
       const id=node.dataset.hat;
       if (viewedHats.has(id) || sessionProgress.player.owned.includes(id)) continue;
-      const icon=node.closest('.menu-row').querySelector('.hat-icon').getBoundingClientRect();
-      if (icon.bottom>bounds.top && icon.top<bounds.bottom) viewedHats.add(id);
+      if (inView(node.closest('.menu-row').querySelector('.hat-icon'),bounds)) viewedHats.add(id);
+    }
+    for (const node of views.shop.querySelectorAll('[data-objective].new-option')) {
+      const id=node.dataset.objective;
+      if (inView(node,bounds)) viewedObjectives.set(id,hatTier(sessionProgress.player,id));
     }
   }
   views.shop.addEventListener('scroll',rememberVisibleHats);
@@ -299,11 +360,19 @@ const updateMenu=(()=>{
 
   function acknowledgeViewedHats() {
     const ids=[...viewedHats].filter(id=>!sessionProgress.player.seenHats.includes(id));
+    const objectives=[...viewedObjectives].filter(([id,tier])=>tier>(sessionProgress.player.seenObjectives[id] ?? 0));
     viewedHats.clear();
-    if (ids.length) changeProgress(({player})=>{ player.seenHats.push(...ids); });
+    viewedObjectives.clear();
+    if (ids.length || objectives.length) changeProgress(({player})=>{
+      player.seenHats.push(...ids);
+      for (const [id,tier] of objectives) player.seenObjectives[id]=Math.max(player.seenObjectives[id] ?? 0,tier);
+    });
   }
 
   function refreshHatNotices(player) {
+    for (const node of views.shop.querySelectorAll('[data-objective]')) {
+      notice(node,newObjective(player,node.dataset.objective,sessionProgress.stats.caught));
+    }
     for (const node of views.shop.querySelectorAll('[data-effect]')) {
       notice(node,newEffect(player,node.dataset.effect));
     }
@@ -320,7 +389,8 @@ const updateMenu=(()=>{
     const available=hats.filter(hat=>hatUnlocked(player,hat));
     // Acknowledging a dot must leave the control under the pointer intact.
     const key=JSON.stringify([available.map(h=>h.id),owned,wearing,money,settings.secretHatEffects,
-      player.hatLevels,player.umbrellaStarted,player[hatQuests[wearing]?.counter]]);
+      player.hatLevels,player.umbrellaStarted,player[hatQuests[wearing]?.counter],
+      hatQuests[wearing] && !!visibleQuestStep(player,wearing,sessionProgress.stats.caught)]);
     if (key===shopKey) return refreshHatNotices(player);
     shopKey=key;
     views.shop.replaceChildren();
@@ -341,7 +411,7 @@ const updateMenu=(()=>{
         button.disabled=!wear && money<hat.price;
         button.setAttribute('aria-label',wear ? 'Wear '+hat.name : 'Buy '+hat.name+' for '+dollars(hat.price));
         button.addEventListener('click',()=>{
-          changeProgress(counts=>selectHat(counts.player,hat,wear));
+          changeProgress(counts=>selectHat(counts.player,hat,wear,counts.stats));
         });
         const action=element('span',null,'hat-action');
         action.dataset.hat=hat.id;
@@ -355,8 +425,46 @@ const updateMenu=(()=>{
     refreshHatNotices(player);
   }
 
+  // Seeing any Eat button introduces the action for every fish type.
+  let viewedEating=false;
+  function leaveGallery() {
+    if (viewedEating) acknowledgeEating();
+    viewedEating=false;
+    clearGallery();
+  }
+  function acknowledgeEating() {
+    if (sessionProgress.player.eatSeen) return;
+    const buttons=views.gallery.querySelectorAll('button.new-option');
+    if (!buttons.length) return;
+    viewedEating=false;
+    for (const button of buttons) notice(button,false);
+    changeProgress(({player})=>{ player.eatSeen=true; });
+  }
+  function rememberVisibleEating() {
+    if (viewedEating || !pondMenu.open || pondMenu.dataset.view!=='gallery' || document.hidden) return;
+    const bounds=views.gallery.getBoundingClientRect();
+    viewedEating=[...views.gallery.querySelectorAll('button.new-option')].some(button=>inView(button,bounds));
+  }
+  views.gallery.addEventListener('scroll',rememberVisibleEating);
+  new ResizeObserver(rememberVisibleEating).observe(views.gallery);
+  document.addEventListener('visibilitychange',rememberVisibleEating);
+
+  let pirateTimer;
   function clearGallery() {
+    clearInterval(pirateTimer);
     views.gallery.replaceChildren();
+  }
+
+  function cyclePirate(svg,crew) {
+    const captain=crew.querySelector('.captain-hat').cloneNode(true);
+    const deckhand=crew.querySelector('.bandana').cloneNode(true);
+    let hat=captain;
+    svg.append(hat);
+    pirateTimer=setInterval(()=>{
+      const replacement=hat===captain?deckhand:captain;
+      hat.replaceWith(replacement);
+      hat=replacement;
+    },2000);
   }
 
   function galleryFish(kind) {
@@ -364,6 +472,14 @@ const updateMenu=(()=>{
     fish.setAttribute('aria-hidden','true');
     if (kind==='lightning') {
       fish.append(icon('lightning-fish-art','0 0 100 100'));
+    } else if (kind==='pirate') {
+      preparePirateHats();
+      // Leave room for the captain's crown while the fish is at rest.
+      const svg=icon(null,'0 -8 100 100');
+      const crew=document.querySelector('#pirate-crew').content;
+      svg.append(crew.querySelector('image').cloneNode(true));
+      cyclePirate(svg,crew);
+      fish.append(svg);
     } else {
       if (kind==='rain') {
         weatherMaterials.rain.water.forEach((color,i)=>fish.style.setProperty('--water-'+i,color));
@@ -386,8 +502,8 @@ const updateMenu=(()=>{
     fineInk.imageSmoothingEnabled=false;
     const scene={
       gallery:true,width,height,sprite:42,pixel:2,activeTime:0,effects,brush,fineInk,
-      materials:kind==='rain' ? weatherMaterials.rain : weatherMaterials.clear,
-      pops:[],catchParticles:[],feathers:[],splashes:[],crackles:[]
+      effectInk:(depth,ink)=>ink,materials:kind==='rain' ? weatherMaterials.rain : weatherMaterials.clear,
+      pops:[],catchParticles:[],feathers:[],splashes:[],crackles:[],pirateHats:[]
     };
     windowBox.append(canvas);
     let previous=performance.now(), pending=0, shownFrames=0, restoreTimer=null;
@@ -403,7 +519,12 @@ const updateMenu=(()=>{
     });
     function bite() {
       windowBox.classList.add('eating');
-      playCatchEffect(kind,width/2,height/2,null,1,scene);
+      const centerY=height/2+(kind==='pirate'?52*.08:0);
+      playCatchEffect(kind,width/2,centerY,null,1,scene);
+      if (kind==='pirate') {
+        const hat=windowBox.querySelector('.captain-hat')?pirateHeadwear.captain:pirateHeadwear.deckhand;
+        startPirateHat(scene,hat,width/2,centerY,1,height);
+      }
     }
     function paint(now) {
       if (!canvas.isConnected) return;
@@ -430,8 +551,9 @@ const updateMenu=(()=>{
       drawFeathers(null,scene);
       drawSplashes(null,scene);
       drawCrackles(scene);
+      if (scene.pirateHats.length) drawPirateHats(scene);
       if (pending || scene.pops.length || scene.catchParticles.length || scene.feathers.length ||
-          scene.splashes.length || scene.crackles.length) requestAnimationFrame(paint);
+          scene.splashes.length || scene.crackles.length || scene.pirateHats.length) requestAnimationFrame(paint);
       else restoreTimer=setTimeout(()=>{
         windowBox.classList.remove('eating');
         canvas.remove();
@@ -443,6 +565,8 @@ const updateMenu=(()=>{
   }
 
   function renderGallery() {
+    const {player}=sessionProgress;
+    const canEat=eatingUnlocked(player);
     for (const kind of fishKinds) {
       if (!sessionProgress.player.peak[kind]) continue;
       let row=views.gallery.querySelector('[data-kind="'+kind+'"]');
@@ -453,7 +577,9 @@ const updateMenu=(()=>{
         box.append(galleryFish(kind));
         const details=element('div');
         const eat=element('button','Eat 1 '+kind+' fish');
+        watchInteraction(eat,acknowledgeEating);
         eat.addEventListener('click',()=>{
+          acknowledgeEating();
           changeProgress(counts=>eatFish(counts,kind),ate=>{
             if (ate && box.isConnected) playMeal(box,kind);
           });
@@ -464,8 +590,12 @@ const updateMenu=(()=>{
       }
       const n=sessionProgress[kind];
       row.querySelector('.held-count').textContent=n+' '+kind+' fish';
-      row.querySelector('button').disabled=!n;
+      const button=row.querySelector('button');
+      button.hidden=!canEat;
+      button.disabled=!canEat || !n;
+      notice(button,canEat && !player.eatSeen);
     }
+    rememberVisibleEating();
   }
   return update;
 })();

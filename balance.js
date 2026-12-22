@@ -1,6 +1,11 @@
 // Fish Pond release settings. Percentages use 0.5 for 0.5%.
 const releaseBalance = Object.freeze({
   "secretHatEffects": true,
+  "piratesEnabled": false,
+  "pirateThreshold": 10,
+  "pirateBase": 0.1,
+  "pirateStep": 0.002,
+  "pirateCap": 2,
   "fishPrices": {
     "normal": 2,
     "golden": 10,
@@ -8,7 +13,8 @@ const releaseBalance = Object.freeze({
     "cloud": 15,
     "flying": 20,
     "rain": 3,
-    "lightning": 25
+    "lightning": 25,
+    "pirate": 20
   },
   "partialSales": false,
   "saleMinimums": {
@@ -17,7 +23,8 @@ const releaseBalance = Object.freeze({
     "cloud":     {"normal": 50,  "golden": 0,   "rainbow": 0},
     "flying":    {"normal": 100, "golden": 10,  "rainbow": 0,  "cloud": 0},
     "rain":      {"normal": 200, "golden": 40,  "rainbow": 10, "cloud": 0,  "flying": 0},
-    "lightning": {"normal": 400, "golden": 100, "rainbow": 20, "cloud": 10, "flying": 0}
+    "lightning": {"normal": 400, "golden": 100, "rainbow": 20, "cloud": 10, "flying": 0},
+    "pirate":    {"normal": 800, "golden": 200, "rainbow": 40, "cloud": 20, "flying": 10}
   },
   "swellsEnabled": true,
   "swellSpacingMin": 12,
@@ -41,7 +48,7 @@ const releaseBalance = Object.freeze({
   "screenFlashPercent": 15,
   "boltFlashPercent": 60,
   "catchFlashPercent": 100,
-  "catchThreshold": 50,
+  "catchThreshold": 40,
   "chanceBase": 2,
   "chanceStep": 0.01,
   "chanceCap": 20,
@@ -130,9 +137,19 @@ const releaseBalance = Object.freeze({
         "rate": 1,
         "count": 10,
         "cap": 10
+      },
+      {
+        "rate": 1,
+        "count": 10,
+        "cap": 10
       }
     ],
     "max": [
+      {
+        "rate": 0,
+        "count": 0,
+        "cap": 0
+      },
       {
         "rate": 0,
         "count": 0,
@@ -234,9 +251,19 @@ const releaseBalance = Object.freeze({
       "rate": 0.5,
       "count": 10,
       "cap": 5
+    },
+    {
+      "rate": 0.5,
+      "count": 10,
+      "cap": 5
     }
   ],
   "swellFrequencyBonuses": [
+    {
+      "rate": 0,
+      "count": 0,
+      "cap": 0
+    },
     {
       "rate": 0,
       "count": 0,
@@ -318,6 +345,11 @@ const releaseBalance = Object.freeze({
       "rate": 0,
       "count": 0,
       "cap": 0
+    },
+    {
+      "rate": 0,
+      "count": 0,
+      "cap": 0
     }
   ],
   "gravity": 2.15,
@@ -370,6 +402,11 @@ const releaseBalance = Object.freeze({
       "rate": 0,
       "count": 0,
       "cap": 0
+    },
+    {
+      "rate": 0.1,
+      "count": 20,
+      "cap": 2
     }
   ],
   "swellHuge": 50,
@@ -413,6 +450,11 @@ const releaseBalance = Object.freeze({
       "rate": 0.5,
       "count": 5,
       "cap": 2.5
+    },
+    {
+      "rate": 0,
+      "count": 0,
+      "cap": 0
     }
   ]
 });
